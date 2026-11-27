@@ -24,6 +24,9 @@ export interface DownloadSpec {
   sizeBytes: number | null;
   /** hex sha256 of the complete file; null = install unverified */
   sha256: string | null;
+  /** extra request headers (a Hugging Face bearer token for gated repos).
+   * fetch drops Authorization on the cross-origin hop to the CDN itself. */
+  headers?: Record<string, string>;
 }
 
 export interface DownloadHooks {
@@ -75,7 +78,7 @@ export async function downloadFile(
     try {
       const res = await fetch(spec.url, {
         signal: wire,
-        headers: start > 0 ? { range: `bytes=${start}-` } : {},
+        headers: { ...(spec.headers ?? {}), ...(start > 0 ? { range: `bytes=${start}-` } : {}) },
         redirect: "follow",
       });
       if (start > 0 && res.status === 200) {

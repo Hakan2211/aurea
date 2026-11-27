@@ -14,10 +14,12 @@ import { ComfyClient } from "../comfy/client.js";
 import {
   esrganUpscaleGraph,
   h3ImageGraph,
+  kromossGraph,
   krea2Graph,
   qwenEditGraph,
   zImageGraph,
   type H3ImageNames,
+  type KromossNames,
   type ImageGraphSpec,
 } from "../comfy/graphs.js";
 import { MINIMAX_MODEL_ID } from "./minimax-video.js";
@@ -46,7 +48,7 @@ const NODE_STAGE: Record<string, string> = {
   VAEDecode: "Decoding",
   UpscaleModelLoader: "Loading upscaler",
   ImageUpscaleWithModel: "Upscaling",
-  LoraLoaderModelOnly: "Loading upscale LoRA",
+  LoraLoaderModelOnly: "Loading LoRA",
 };
 
 /** deck folder/file naming — mirrors projects.ts slugify */
@@ -70,6 +72,8 @@ const WEIGHTS: Record<string, { id: string; label: string; gguf: boolean }> = {
 /** H3-Image weights. Its text encoder is MiniMax-H3's, which WEIGHTS can't
  * express, hence the separate entries and the double preflight. */
 const H3_IMAGE = { id: "minimax-h3-image", label: "MiniMax-H3-Image" };
+/** Kromoss: one registry entry, four files, so names are picked per file */
+const KROMOSS = { id: "kromoss", label: "Kromoss" };
 const H3_ENCODER = {
   id: MINIMAX_MODEL_ID,
   label: "MiniMax-H3 (GGUF), for its text encoder",
@@ -157,7 +161,8 @@ export class ComfyImageAdapter implements EngineAdapter {
         job.payload.model === "z-image" ||
         job.payload.model === "krea2" ||
         job.payload.model === "qwen-edit" ||
-        job.payload.model === "h3-image"
+        job.payload.model === "h3-image" ||
+        job.payload.model === "kromoss"
       );
     }
     // decks are t2i-only (ref decks are a later rung)
@@ -165,7 +170,8 @@ export class ComfyImageAdapter implements EngineAdapter {
       return (
         job.payload.model === "z-image" ||
         job.payload.model === "krea2" ||
-        job.payload.model === "h3-image"
+        job.payload.model === "h3-image" ||
+        job.payload.model === "kromoss"
       );
     }
     return job.payload?.type === "imageUpscale";
@@ -189,7 +195,16 @@ export class ComfyImageAdapter implements EngineAdapter {
     // h3-image: the 12.5 GB w4a8 DiT plus the 8.5 GB Q2_K encoder, which
     // offloads after conditioning
     const vram =
-      model === "h3-image" ? 22 : model === "qwen-edit" ? 20 : model === "krea2" ? 18 : 14;
+      model === "h3-image"
+        ? 22
+        : model === "qwen-edit"
+          ? 20
+          : model === "krea2"
+            ? 18
+            : // kromoss: 5.4 GB int8 DiT + 1.2 GB LoRA + 7.3 GB w4a8 encoder
+              model === "kromoss"
+              ? 16
+              : 14;
     return { klass: "gpu", engineId: "comfy", vramGb: managed ? vram : undefined };
   }
 
@@ -211,6 +226,7 @@ export class ComfyImageAdapter implements EngineAdapter {
         this.requireWeights(H3_IMAGE);
         this.requireWeights(H3_ENCODER);
       }
+      if (payload.model === "kromoss" && managed) this.requireWeights(KROMOSS);
       report({ progress: 1, stage: managed ? "Starting engine" : "Queuing on ComfyUI" });
       return this.comfy.run(async (url) => {
         const outDir = path.join(jobRunDir(job.id), "out");
@@ -278,6 +294,8 @@ export class ComfyImageAdapter implements EngineAdapter {
           };
           const graph = h3
             ? h3ImageGraph(spec, this.h3Names(), refNames)
+            : payload.model === "kromoss"
+              ? kromossGraph(spec, this.kromossNames())
             : payload.type === "image" && payload.model === "qwen-edit"
               ? qwenEditGraph(spec, this.models.comfyNames(WEIGHTS["qwen-edit"].id), refNames)
               : payload.model === "krea2"
@@ -341,6 +359,17 @@ export class ComfyImageAdapter implements EngineAdapter {
       unet: name(H3_IMAGE.id, "diffusion_models", "minimax_h3_image_pruned_w4a8.safetensors"),
       vae: name(H3_IMAGE.id, "vae", "minimax_h3_image_vae_fp16.safetensors"),
       textEncoder: name(MINIMAX_MODEL_ID, "text_encoders", "qwen3vl-32B-MiniMax-H3-Q2_K.gguf"),
+    };
+  }
+
+  private kromossNames(): KromossNames {
+    const name = (category: string, file: string) =>
+      this.models.managedCopy(KROMOSS.id) ? path.join(KROMOSS.id, category, file) : file;
+    return {
+      unet: name("diffusion_models", "kromoss_int8_convrot.safetensors"),
+      lora: name("loras", "kromoss-8-steps-dmd2-lora.safetensors"),
+      clip: name("text_encoders", "qwen3.5_9b_w4a8_gptq.safetensors"),
+      vae: name("vae", "flux2-vae_small.safetensors"),
     };
   }
 

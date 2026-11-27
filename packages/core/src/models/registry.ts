@@ -1057,6 +1057,256 @@ export const MODEL_REGISTRY: ModelInfo[] = [
     essential: false,
   }),
   withSize({
+    id: "ltx25-cinemagraph-lora",
+    name: "LTX 2.5 Cinemagraph LoRA",
+    use: "video",
+    engine: "ComfyUI · Video Lab (ltx25 · look)",
+    description:
+      "Lightricks' cinemagraph LoRA: a locked-off still where only one element moves, in a " +
+      "seamless loop. Trigger word CINEMAGRAPH_MOTION (the Cinemagraph look adds it). Trained " +
+      "for the dev model at 30 steps; on this studio's distilled int8 it is experimental. " +
+      "Gated on Hugging Face — accept the terms there and put an access token in Settings.",
+    files: [
+      {
+        name: "loras/ltx-2.5-22b-lora-cinemagraph-0.9.safetensors",
+        url: "https://huggingface.co/Lightricks/LTX-2.5-22b-LoRA-Cinemagraph/resolve/main/ltx-2.5-22b-lora-cinemagraph-0.9.safetensors",
+        sizeBytes: 201462650,
+        sha256: null,
+      },
+    ],
+    license: {
+      name: "LTX-2 Community License",
+      url: "https://huggingface.co/Lightricks/LTX-2.5-22b-LoRA-Cinemagraph",
+      gated: true,
+    },
+    essential: false,
+  }),
+  withSize({
+    id: "minimax-h3-singularity-w4a8",
+    name: "MiniMax-H3 Singularity v1.3 (ref2va · w4a8)",
+    use: "video",
+    engine: "ComfyUI · Video Lab (minimax-h3 · references)",
+    description:
+      "WarmBloodAban's full fine-tune of the ref2va head — a drop-in alternative to the stock " +
+      "reference checkpoint, same 4-bit/int8 footprint. Pick it per take with the Ref base " +
+      "selector. Name a style in the prompt (photorealistic, cinematic CG, 3D CG) and keep it " +
+      "under ~5,000 characters. Uses the stock H3 text encoder and VAE.",
+    files: [
+      {
+        name: "diffusion_models/Minimax-h3_Singularity_ref2va_v1.3_Pruned_w4a8.safetensors",
+        url: "https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_v1.3_Pruned_w4a8.safetensors",
+        sizeBytes: 11767930768,
+        sha256: "2a319b6fafbd646c123ac12a28b1908c7468b148a8c03164172b2f72370264ec",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "h3-charswap-lora",
+    name: "MiniMax-H3 Character Swap LoRA v1.5",
+    use: "video",
+    engine: "ComfyUI · Video Lab (minimax-h3 · references · character swap)",
+    description:
+      "akatz-ai's adapter for H3's reference head: replace the person in a source clip " +
+      "(<Video 1>) with the character in a still (<Picture 1>) while keeping the original " +
+      "performance — pose, gaze, expression, timing. Experimental; short continuous shots work " +
+      "best. Renders on the ref2va head with the 8-step FL2V Turbo LoRA (MiniMax-H3 Turbo).",
+    files: [
+      {
+        name: "loras/h3_character_swap_v1.5.safetensors",
+        url: "https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA/resolve/main/h3_character_swap_v1.5.safetensors",
+        sizeBytes: 155110792,
+        sha256: "8f2c3c3eba161df8d0c6099598b4730f641f5ce01e04cd16d2427cff8a35218f",
+      },
+    ],
+    license: {
+      name: "MiniMax H3 Community License Agreement",
+      url: "https://huggingface.co/akatz-ai/MiniMax-H3-Character-Swap-LoRA/blob/main/LICENSE",
+      gated: true,
+    },
+    essential: false,
+  }),
+  withSize({
+    id: "kromoss",
+    name: "Kromoss (MOSS-Image fine-tune · int8)",
+    use: "image",
+    engine: "ComfyUI · Image Lab (kromoss)",
+    description:
+      "lodestones' full fine-tune of OpenMOSS MOSS-Image, int8 with the 8-step DMD2 LoRA — " +
+      "fast text-to-image at CFG 1. Text encoder is Comfy-Org's 4-bit Qwen3.5-9B (7.3 GB) " +
+      "instead of the 19 GB bf16, which keeps the stack inside 32 GB of RAM.",
+    files: [
+      {
+        name: "diffusion_models/kromoss_int8_convrot.safetensors",
+        url: "https://huggingface.co/lodestones/Kromoss/resolve/main/diffusion_models/kromoss_int8_convrot.safetensors",
+        sizeBytes: 5413698958,
+        sha256: "cacff0dd25cd2cf531e1f5ddae7872c3d57a54dbf66f1a1279f2f118514e7905",
+      },
+      {
+        name: "loras/kromoss-8-steps-dmd2-lora.safetensors",
+        url: "https://huggingface.co/lodestones/Kromoss/resolve/main/8-steps-dmd2-lora.safetensors",
+        sizeBytes: 1189176800,
+        sha256: "7683fe1fb51f73f5d690f24dd6b7f46f31ab9a9873729a854ac5c9a420ffe6f2",
+      },
+      {
+        name: "text_encoders/qwen3.5_9b_w4a8_gptq.safetensors",
+        url: "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors",
+        sizeBytes: 7343591088,
+        sha256: "4cc6a1543ad2061806da46f35f90cadb4801dcba246c44782cf42ec0feb6407c",
+      },
+      {
+        name: "vae/flux2-vae_small.safetensors",
+        url: "https://huggingface.co/Comfy-Org/MOSS-Image/resolve/main/vae/flux2-vae_small.safetensors",
+        sizeBytes: 249521340,
+        sha256: "d8d52ba036475f5fb07c8b435e176d3d97ebfa82f0d1a1c317f9cc1e25bd013b",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "idol",
+    name: "Idol (image → 3D Gaussian splat)",
+    use: "3d",
+    engine: "ComfyUI · 3D Lab (idol)",
+    description:
+      "Comfy-Org's fine-tune of TripoSplat: one still in, a 3D Gaussian splat out (.ply), plus " +
+      "a mesh conversion (.glb) the 3D viewer can show. Sharper than stock TripoSplat on " +
+      "stylized characters and props. ~7 GB of VRAM; BiRefNet strips the backdrop first.",
+    files: [
+      {
+        name: "diffusion_models/idol_fp16.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Idol/resolve/main/diffusion_models/idol_fp16.safetensors",
+        sizeBytes: 741106994,
+        sha256: "9abf6a99fc6bdad701901b12de8fe1b256f02cae4948f7489d25d86b11b52a93",
+      },
+      {
+        name: "clip_vision/dino_v3_vit_h_bf16.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Idol/resolve/main/clip_vision/dino_v3_vit_h_bf16.safetensors",
+        sizeBytes: 1681247696,
+        sha256: "a29ef35101a16966972a0d50732a6f3a608ff7cfffb2afa9bbe9007cb842cc53",
+      },
+      {
+        name: "vae/idol_decoder_fp16.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Idol/resolve/main/vae/idol_decoder_fp16.safetensors",
+        sizeBytes: 576148442,
+        sha256: "6a146a1e6b2653f74422f7ea835eb8715c547c7de8fc4545051f15c247ae54a9",
+      },
+      {
+        name: "vae/flux2-vae.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Idol/resolve/main/vae/flux2-vae.safetensors",
+        sizeBytes: 336211292,
+        sha256: "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      },
+      {
+        name: "background_removal/birefnet.safetensors",
+        url: "https://huggingface.co/Comfy-Org/BiRefNet/resolve/main/background_removal/birefnet.safetensors",
+        sizeBytes: 444473596,
+        sha256: "9ab37426bf4de0567af6b5d21b16151357149139362e6e8992021b8ce356a154",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "llm-qwen38-27b-uncensored-q5",
+    name: "Qwen3.8 27B Uncensored (Q5_K_M)",
+    use: "llm",
+    engine: "llama-server · Write Lab",
+    description:
+      "Heretic-abliterated Qwen3.8-27B — the Write lab's default for scripts and satire, the " +
+      "least likely to refuse edgy political or celebrity material. ~21.5 GB of VRAM at 16k " +
+      "context, so it runs alone on the card.",
+    files: [
+      {
+        name: "llm/Qwen3.8-27B-Uncensored-noMTP-Q5_K_M.gguf",
+        url: "https://huggingface.co/JonathanColetti/Qwen3.8-27B-Uncensored-GGUF/resolve/main/Qwen3.8-27B-Uncensored-noMTP-Q5_K_M.gguf",
+        sizeBytes: 19231099360,
+        sha256: "07d72bc40ab0c105f7a5a3e5218ca07fa995a59f8d8902dba9223ae1db1118bf",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "llm-arete-27b-q5",
+    name: "Arete 27B (Q5_K_M)",
+    use: "llm",
+    engine: "llama-server · Write Lab",
+    description:
+      "NousResearch's fine-tune of Qwen3.8-27B (bartowski GGUF). Same strong base as the " +
+      "uncensored build; tuned to drop politically framed answers rather than for fiction.",
+    files: [
+      {
+        name: "llm/NousResearch_Arete-27B-Q5_K_M.gguf",
+        url: "https://huggingface.co/bartowski/NousResearch_Arete-27B-GGUF/resolve/main/NousResearch_Arete-27B-Q5_K_M.gguf",
+        sizeBytes: 20684893184,
+        sha256: "c55830a7b604295bef54703760daacef18f5bda4902383bf9099e69c5a376c0c",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "llm-dsv4pro-qwen35-9b-heretic-q8",
+    name: "DeepSeek-V4-Pro → Qwen3.5 9B Heretic (Q8_0)",
+    use: "llm",
+    engine: "llama-server · Write Lab",
+    description:
+      "A 9B distilled from DeepSeek-V4-Pro reasoning, decensored. ~11 GB — the fast model for " +
+      "prompt expansion and bulk rewrites.",
+    files: [
+      {
+        name: "llm/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q8_0.gguf",
+        url: "https://huggingface.co/mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF/resolve/main/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic.Q8_0.gguf",
+        sizeBytes: 9786062688,
+        sha256: "75109e50a24e435e0670b5d8154f5507207d1566bff85ba58c6f02dcc2fdb840",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "llm-humanizer-12b-q8",
+    name: "Humanizer 12B (Q8_0)",
+    use: "llm",
+    engine: "llama-server · Write Lab",
+    description:
+      "A Gemma-4 12B fine-tune that rewrites AI-sounding drafts (English, Chinese) so they " +
+      "read human while keeping names, numbers and quotes. Text only — not a voice model. " +
+      "Works in an 8k window, so long drafts are rewritten in chunks.",
+    files: [
+      {
+        name: "llm/humanizer-12b-Q8_0.gguf",
+        url: "https://huggingface.co/jialinyyzz/humanizer/resolve/main/humanizer-12b-Q8_0.gguf",
+        sizeBytes: 12669630368,
+        sha256: "8d7a457b56de6530eaaf0151ccfa7550a4b20dab979737e259da9c63e960e0b0",
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
+    id: "llm-qwen38-27b-unsloth-q4",
+    name: "Qwen3.8 27B (unsloth Q4_K_XL · your copy)",
+    use: "llm",
+    engine: "llama-server · Write Lab",
+    description:
+      "The stock Qwen3.8-27B you already keep under D:\\LLMs (unsloth dynamic Q4_K_XL). Linked, " +
+      "never downloaded: add D:\\LLMs to the model roots.",
+    files: [
+      {
+        name: "unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3.8-27B-GGUF/resolve/main/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+        sizeBytes: 17923394624,
+        sha256: null,
+      },
+    ],
+    license: APACHE,
+    essential: false,
+  }),
+  withSize({
     id: "realesrgan-x4plus",
     name: "Real-ESRGAN x4+",
     use: "utility",

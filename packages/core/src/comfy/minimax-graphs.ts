@@ -100,6 +100,17 @@ export const MINIMAX_H3_REF_W4A8 = rel(
   "minimax_h3_ref2va_pruned_w4a8_mixed.safetensors",
 );
 
+/** WarmBloodAban's Singularity v1.3 — a full fine-tune of the ref2va head in
+ * the same w4a8 format, so it is a drop-in refUnet (registry:
+ * minimax-h3-singularity-w4a8). Chosen per take via payload.minimaxRefBase. */
+export const MINIMAX_H3_REF_SINGULARITY = rel(
+  "minimax-h3-singularity-w4a8",
+  "diffusion_models",
+  "Minimax-h3_Singularity_ref2va_v1.3_Pruned_w4a8.safetensors",
+);
+export const MINIMAX_H3_REF_SINGULARITY_CONVENTIONAL =
+  "Minimax-h3_Singularity_ref2va_v1.3_Pruned_w4a8.safetensors";
+
 /** H3 renders at 24 fps — every duration in this module is that rate */
 export const MINIMAX_FPS = 24;
 
@@ -235,6 +246,8 @@ export const MINIMAX_NODES = {
    * MINIMAX_REF_NODES) and a collision here would overwrite <Picture 1>. */
   /** the camera-motion LoRA, stacked after the distill — see cameraLora */
   cameraLora: "61",
+  /** a task adapter on the ref2va head (Character Swap), after the distill */
+  adapterLora: "62",
   sigmaShift: "19",
   /** the encoder eviction between conditioning and sampling — see evictEncoder */
   evict: "60",
@@ -713,6 +726,7 @@ function minimaxScaffold(
   endless?: MinimaxEndless,
   evictEncoder = false,
   cameraLora?: MinimaxCameraLora,
+  adapterLora?: { lora: string; strength: number },
 ): ComfyGraph {
   const N = MINIMAX_NODES;
   /* The model chain, in the Turbo workflow's published order: unet → distill
@@ -728,6 +742,13 @@ function minimaxScaffold(
       inputs: { lora_name: turbo.lora, strength_model: turbo.strength, model },
     };
     model = [N.turboLora, 0];
+  }
+  if (adapterLora) {
+    patchNodes[N.adapterLora] = {
+      class_type: "LoraLoaderModelOnly",
+      inputs: { lora_name: adapterLora.lora, strength_model: adapterLora.strength, model },
+    };
+    model = [N.adapterLora, 0];
   }
   if (cameraLora) {
     patchNodes[N.cameraLora] = {
@@ -1025,6 +1046,9 @@ export interface MinimaxRefGraphSpec {
   sage?: boolean;
   /** camera-motion LoRA — see MinimaxGraphSpec.cameraLora */
   cameraLora?: MinimaxCameraLora;
+  /** a task adapter (Character Swap v1.5), combo-resolved, stacked after
+   * the distill on the ref2va head */
+  adapterLora?: { lora: string; strength: number };
   /** the distilled tier — see MinimaxGraphSpec.turbo */
   turbo?: MinimaxTurbo;
   /** long-form — see MinimaxGraphSpec.endless */
@@ -1059,6 +1083,7 @@ export function minimaxH3RefGraph(spec: MinimaxRefGraphSpec): ComfyGraph {
     spec.endless,
     spec.evictEncoder,
     spec.cameraLora,
+    spec.adapterLora,
   );
 
   const refInputs: Record<string, unknown> = {};

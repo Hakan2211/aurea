@@ -10,6 +10,7 @@ import {
   DRAFT_SAFE_MPX,
   MINIMAX_FINAL_STEPS,
   MINIMAX_H3_MANAGED,
+  MINIMAX_NODES,
   MINIMAX_H3_REF_MANAGED,
   MINIMAX_H3_REF_W4A8,
   MINIMAX_H3_W4A8,
@@ -581,4 +582,20 @@ test("no KJNodes, no eviction — and the chain closes up behind it", () => {
   });
   assert.equal(g["60"], undefined);
   assert.deepEqual(g["7"].inputs.model, ["1", 0]);
+});
+
+test("character swap: the adapter LoRA rides the ref2va unet after the distill, before the shift", () => {
+  const g = refGraph({
+    refImageNames: ["char.png"],
+    refVideos: [{ file: "src.mp4", withAudio: true }],
+    turbo: { lora: "turbo8.safetensors", steps: 8, strength: 1, shiftVideo: 12, shiftAudio: 3 },
+    adapterLora: { lora: "h3_character_swap_v1.5.safetensors", strength: 1 },
+  });
+  const N = MINIMAX_NODES;
+  assert.equal(g[N.adapterLora].class_type, "LoraLoaderModelOnly");
+  assert.equal(g[N.adapterLora].inputs.lora_name, "h3_character_swap_v1.5.safetensors");
+  assert.deepEqual(g[N.adapterLora].inputs.model, [N.turboLora, 0]);
+  assert.deepEqual(g[N.sigmaShift].inputs.model, [N.adapterLora, 0]);
+  // no adapter, no node
+  assert.equal(refGraph({})[N.adapterLora], undefined);
 });

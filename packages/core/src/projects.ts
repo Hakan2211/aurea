@@ -13,7 +13,7 @@ import { z } from "zod";
 import { assetMetaSchema, type AssetMeta, type Job, type LibraryKind, type Project } from "@aurea/shared";
 import type { SettingsStore } from "./settings.js";
 
-export const ASSET_KINDS = ["image", "video", "audio", "music", "sfx", "model3d"] as const;
+export const ASSET_KINDS = ["image", "video", "audio", "music", "sfx", "model3d", "text"] as const;
 
 /** extension → library kind, shared by the scanner and the importer */
 export const EXT_KIND: Record<string, LibraryKind> = {
@@ -21,6 +21,9 @@ export const EXT_KIND: Record<string, LibraryKind> = {
   mp4: "video", webm: "video", mov: "video", mkv: "video",
   wav: "audio", mp3: "audio", flac: "audio", ogg: "audio", m4a: "audio",
   glb: "model3d", gltf: "model3d", obj: "model3d", fbx: "model3d",
+  // Gaussian splats (Idol) — a library model3d, viewed through its mesh twin
+  ply: "model3d", spz: "model3d",
+  md: "text", txt: "text",
 };
 
 /** what actually lives in project.json (meta is computed, never stored) */
@@ -38,6 +41,7 @@ const JOB_KIND_DIR: Record<Job["kind"], LibraryKind> = {
   music: "music",
   sfx: "sfx",
   model3d: "model3d",
+  text: "text",
 };
 
 const slugify = (name: string) =>
@@ -106,6 +110,15 @@ function assetMetaFor(job: Job): AssetMeta | null {
         title: trackTitle(p.prompt) || job.title || undefined,
         ...(p.loop ? { loop: true } : {}),
       };
+    case "text":
+      return {
+        origin: p.type,
+        engine: p.model,
+        prompt: p.prompt.slice(0, 2000),
+        title: p.name ?? (trackTitle(p.prompt) || job.title || undefined),
+      };
+    case "model3d":
+      return p.engine === "idol" ? { origin: p.type, engine: p.engine, source: p.source } : null;
     case "voiceConvert":
       return { origin: p.type, source: p.source, ...(p.mode === "sing" ? { arrangement: "vocals" as const } : {}) };
     case "tts":
@@ -271,7 +284,11 @@ export class ProjectStore {
 
     let primary: string | undefined;
     const files: string[] = [];
-    for (const entry of fs.readdirSync(job.output, { withFileTypes: true })) {
+    // "final.*" first: it is the primary whenever a job writes one
+    const entries = fs
+      .readdirSync(job.output, { withFileTypes: true })
+      .sort((a, b) => Number(b.name.startsWith("final.")) - Number(a.name.startsWith("final.")));
+    for (const entry of entries) {
       if (!entry.isFile()) continue;
       const ext = path.extname(entry.name).slice(1).toLowerCase();
       const kind = EXT_KIND[ext];

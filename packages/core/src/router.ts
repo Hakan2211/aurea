@@ -19,6 +19,7 @@ import {
   coverageStartSchema,
   model3dGenerateSchema,
   model3dFromPromptSchema,
+  textGenerateSchema,
   projectCreateSchema,
   projectRenameSchema,
   projectSetActiveSchema,
@@ -132,6 +133,38 @@ function threadOp<T>(op: () => T): T {
 function requireAssembly(ctx: Context) {
   if (!ctx.assembly) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "scene assembly is not running in this studiod" });
   return ctx.assembly;
+}
+
+/** Prompt enhance on the local llama-server (providers.default = "local").
+ * Not a queued job — the panel waits on it like it waits on Claude — so it
+ * refuses rather than fight a running render for the card. The fast 9B is the
+ * default because an enhance is a few hundred tokens. */
+const LOCAL_ENHANCE_ORDER = [
+  "llm-dsv4pro-qwen35-9b-heretic-q8",
+  "llm-qwen38-27b-uncensored-q5",
+  "llm-arete-27b-q5",
+  "llm-qwen38-27b-unsloth-q4",
+];
+async function localEnhance(ctx: Context, prompt: string, system: string, wanted: string | null): Promise<string> {
+  const llm = ctx.llm!;
+  const model = [wanted, ...LOCAL_ENHANCE_ORDER].find((id): id is string => !!id && ctx.models.ready(id));
+  if (!model) throw new Error("No local LLM installed — download one under Settings → Models, or switch prompt enhance back to Claude");
+  const rendering = ctx.engine
+    .snapshot()
+    .some((j) => j.status === "running" && j.kind !== "text");
+  if (rendering && llm.loaded() !== model) {
+    throw new Error("A render is using the GPU — local enhance would have to load a model beside it. Wait for it, or switch enhance to Claude.");
+  }
+  const text = await llm.chat(
+    model,
+    [
+      { role: "system", content: system },
+      { role: "user", content: prompt },
+    ],
+    { maxTokens: 1024, temperature: 0.7 },
+  );
+  if (!text.trim()) throw new Error("The local model returned nothing");
+  return text.trim();
 }
 
 function generate(ctx: Context, payload: JobPayload, project: string): Job {
@@ -391,6 +424,20 @@ export const appRouter = router({
           return ctx.engine.enqueue({ ...job, priority: "interactive" });
         }),
     }),
+    text: router({
+      catalog: procedure.query(({ ctx }) => ctx.labs.textCatalog()),
+      generate: procedure.input(textGenerateSchema).mutation(({ ctx, input }) => {
+        const { project, ...payload } = input;
+        return generate(ctx, { type: "text", ...payload }, project);
+      }),
+      /** which model the llama-server holds right now (null = none) */
+      loaded: procedure.query(({ ctx }) => ({ model: ctx.llm?.loaded() ?? null })),
+      /** free the card: stop the llama-server now instead of at its idle timeout */
+      unload: procedure.mutation(({ ctx }) => {
+        ctx.llm?.stop();
+        return { model: null };
+      }),
+    }),
     sfx: router({
       catalog: procedure.query(({ ctx }) => ctx.labs.sfxCatalog()),
       generate: procedure.input(sfxGenerateSchema).mutation(({ ctx, input }) => {
@@ -640,6 +687,10 @@ ${art}` : "") +
 
 Never include: ${negative}` : "");
       try {
+        const providers = ctx.settings.get().providers;
+        if (providers.default === "local" && ctx.llm) {
+          return { enhanced: await localEnhance(ctx, input.prompt, system, providers.localLlmModel) };
+        }
         return { enhanced: await ctx.director.oneShot(input.prompt, system) };
       } catch (err) {
         throw new TRPCError({

@@ -10,8 +10,14 @@ import {
   COVERAGE_ANGLES,
   FAL_SIZE_RULES,
   ELEVENLABS_SFX_RATE_PER_SEC,
+  clampFalImageQuality,
   falImageEstimate,
+  falImageQualities,
   falSfxEstimate,
+  GPT_IMAGE_26_FLARE,
+  GPT_IMAGE_26_QUALITIES,
+  GPT_IMAGE_26_SUNBURST,
+  GPT_IMAGE_2_LEGACY,
   hasMinimaxRefs,
   SFX_DURATION_MAX,
   MAX_SHEET_REFS,
@@ -31,11 +37,19 @@ import {
 } from "./comfy/capabilities.js";
 import { PromptLibrary } from "./promptlib.js";
 import { seedanceEstimate } from "./adapters/seedance.js";
-import { GPT_IMAGE_2_MAX_REFS } from "./adapters/fal-image.js";
+import {
+  FAL_IMAGE_MODELS,
+  GPT_IMAGE_26_MAX_REFS,
+  GPT_IMAGE_2_MAX_REFS,
+  isFalImageModel,
+} from "./adapters/fal-image.js";
 import { H3_IMAGE_MAX_REFS } from "./adapters/comfy-image.js";
 import { RVC_CONVERT_ESTIMATE, RVC_TRAIN_ESTIMATE, rvcModelPath } from "./adapters/replicate-rvc.js";
 import { MUSIC3_MAX_DURATION, music3Paths } from "./adapters/minimax-music.js";
 import { HUNYUAN3D_DEFAULTS, hunyuan3dPaths } from "./adapters/hunyuan3d.js";
+import { llmProfile } from "./llm/server.js";
+import { HUMANIZER_MODEL_ID, TEXT_PRESETS, textPreset } from "./llm/presets.js";
+import { IDOL_DEFAULTS } from "./comfy/idol-graph.js";
 import { MOSS_DEFAULT_SECONDS, MOSS_DEFAULTS, mossSfxPaths } from "./adapters/sfx.js";
 
 export interface LabEngine {
@@ -261,15 +275,45 @@ export class Labs {
             : true,
         },
         {
-          id: "gpt-image-2",
-          label: "GPT Image 2 · cloud",
+          id: "kromoss",
+          label: "Kromoss · local",
+          note: "MOSS-Image fine-tune · 8 steps · fast text-to-image",
+          role: "generate",
+          // the moss_image encoder type and Flux.2 latents are core nodes in
+          // ComfyUI 0.45 — nothing beyond the weights to install
+          available: managed ? this.runtime.componentReady("comfy") && installed("kromoss") : true,
+        },
+        // GPT Image 2.6 on fal — Sunburst first: it is the recommended pick
+        // for lettering and layout. Each is on both tabs: a prompt-only run
+        // goes to …/text-to-image, a referenced one to …/edit.
+        {
+          id: GPT_IMAGE_26_SUNBURST,
+          label: "GPT Image 2.6 Sunburst · cloud",
           note: providers.falApiKey
-            ? `text-to-image or up to ${GPT_IMAGE_2_MAX_REFS} references · paid per image`
+            ? `recommended for lettering & layout · text-to-image or up to ${GPT_IMAGE_26_MAX_REFS} references · paid per image`
             : "needs a fal.ai API key",
-          // the one model on both tabs: fal routes a prompt-only run to
-          // openai/gpt-image-2 and a referenced one to .../edit
           role: "both",
           // nothing to install — the render happens on fal's hardware
+          available: !!providers.falApiKey,
+        },
+        {
+          id: GPT_IMAGE_26_FLARE,
+          label: "GPT Image 2.6 Flare · cloud",
+          note: providers.falApiKey
+            ? `OpenAI's default image model · text-to-image or up to ${GPT_IMAGE_26_MAX_REFS} references · paid per image`
+            : "needs a fal.ai API key",
+          role: "both",
+          available: !!providers.falApiKey,
+        },
+        {
+          // legacy: still runs (saved projects and drafts name it), but 2.6
+          // supersedes it
+          id: GPT_IMAGE_2_LEGACY,
+          label: "GPT Image 2 · cloud · legacy",
+          note: providers.falApiKey
+            ? `legacy — prefer GPT Image 2.6 · text-to-image or up to ${GPT_IMAGE_2_MAX_REFS} references · paid per image`
+            : "legacy · needs a fal.ai API key",
+          role: "both",
           available: !!providers.falApiKey,
         },
       ] satisfies (LabEngine & { role?: "generate" | "edit" | "both" })[],
@@ -286,36 +330,51 @@ export class Labs {
       promptLibrary: true,
       promptMax: 1000,
       /** outer bound across every model — the UI enforces refsMaxByModel */
-      refsMax: GPT_IMAGE_2_MAX_REFS,
+      refsMax: Math.max(GPT_IMAGE_2_MAX_REFS, GPT_IMAGE_26_MAX_REFS),
       /** what each edit model can actually encode. Local qwen-edit is stuck at
        * 3 because ComfyUI's TextEncodeQwenImageEditPlus only declares
        * image1..image3; the cloud model has no such ceiling. */
       refsMaxByModel: {
         "qwen-edit": 3,
         "h3-image": H3_IMAGE_MAX_REFS,
-        "gpt-image-2": GPT_IMAGE_2_MAX_REFS,
+        [GPT_IMAGE_26_SUNBURST]: FAL_IMAGE_MODELS[GPT_IMAGE_26_SUNBURST].refsMax,
+        [GPT_IMAGE_26_FLARE]: FAL_IMAGE_MODELS[GPT_IMAGE_26_FLARE].refsMax,
+        [GPT_IMAGE_2_LEGACY]: GPT_IMAGE_2_MAX_REFS,
       } as Record<string, number>,
       /** models that bill per image — the UI shows an estimate before spend */
-      cloudModels: ["gpt-image-2"],
+      cloudModels: [GPT_IMAGE_26_SUNBURST, GPT_IMAGE_26_FLARE, GPT_IMAGE_2_LEGACY],
       modelNotes: {
         "qwen-edit": "Renders on your GPU — $0.00 · 3 references max",
         "h3-image":
           `Renders on your GPU — $0.00 · up to ${H3_IMAGE_MAX_REFS} references, called <Picture 1>, <Picture 2>… in the prompt · edits want a detailed prompt (try Enhance) · ~20-50 s a picture, ~1 min the first time`,
-        "gpt-image-2": providers.falApiKey
-          ? `Cloud render on your fal.ai account — ≈ $0.015/image at low quality, ≈ $0.22 at high`
+        [GPT_IMAGE_26_SUNBURST]: providers.falApiKey
+          ? `Cloud render on your fal.ai account — fine typography and layout, the pick for lettering · token-billed, ≈ $0.01/image at low quality up to ≈ $0.25 at max`
+          : "Add your fal.ai API key in Settings → AI Providers to enable",
+        [GPT_IMAGE_26_FLARE]: providers.falApiKey
+          ? `Cloud render on your fal.ai account — OpenAI's default image model · token-billed, ≈ $0.01/image at low quality up to ≈ $0.25 at max`
+          : "Add your fal.ai API key in Settings → AI Providers to enable",
+        [GPT_IMAGE_2_LEGACY]: providers.falApiKey
+          ? `Legacy — GPT Image 2.6 supersedes it · cloud render on your fal.ai account — ≈ $0.015/image at low quality, ≈ $0.22 at high`
           : "Add your fal.ai API key in Settings → AI Providers to enable",
       } as Record<string, string>,
       /** decks stay local: a 40-prompt run on a paid model is a $9 button, and
        * the deck adapter path is t2i-on-Comfy only */
       deckModels: ["z-image", "krea2", "h3-image"],
       countMax: 4,
-      /** gpt-image-2 knobs; absent for the local graphs, which use steps/cfg */
-      qualities: ["auto", "low", "medium", "high"],
+      /** cloud knobs; absent for the local graphs, which use steps/cfg.
+       * `qualities` is the union (every tier any cloud model takes);
+       * `qualitiesByModel` is what each one's fal schema accepts — 2.6 adds
+       * xhigh and max, legacy gpt-image-2 stops at high. */
+      qualities: [...GPT_IMAGE_26_QUALITIES] as string[],
+      qualitiesByModel: Object.fromEntries(
+        Object.keys(FAL_IMAGE_MODELS).map((id) => [id, [...falImageQualities(id)]]),
+      ) as Record<string, string[]>,
       outputFormats: ["png", "jpeg", "webp"],
       /** models that can infer the output size from their references */
-      autoSizeModels: ["gpt-image-2", "h3-image"],
-      /** models that accept an inpainting mask alongside the references */
-      maskModels: ["gpt-image-2"],
+      autoSizeModels: [GPT_IMAGE_26_SUNBURST, GPT_IMAGE_26_FLARE, GPT_IMAGE_2_LEGACY, "h3-image"],
+      /** models that accept an inpainting mask alongside the references
+       * (all three fal edit endpoints declare mask_url) */
+      maskModels: Object.keys(FAL_IMAGE_MODELS).filter((id) => FAL_IMAGE_MODELS[id].mask),
       advanced: {
         sizeMin: 512,
         sizeMax: 2048,
@@ -324,7 +383,9 @@ export class Labs {
          * bounded by fal's own rules (max edge 3840, and a minimum total
          * pixel count, both enforced in falSizeError) */
         sizeMaxByModel: {
-          "gpt-image-2": FAL_SIZE_RULES.maxEdge,
+          [GPT_IMAGE_26_SUNBURST]: FAL_SIZE_RULES.maxEdge,
+          [GPT_IMAGE_26_FLARE]: FAL_SIZE_RULES.maxEdge,
+          [GPT_IMAGE_2_LEGACY]: FAL_SIZE_RULES.maxEdge,
           // tuned for ~4 MP; 4096 on the long edge is the most this card takes
           "h3-image": 4096,
         } as Record<string, number>,
@@ -632,6 +693,52 @@ export class Labs {
     };
   }
 
+  /** The Write lab: local GGUF models on the managed llama-server, plus the
+   * house presets. A model is listed whether or not it is installed so the
+   * lab can say what to download; `available` is what gates the button. */
+  textCatalog() {
+    const serverReady = this.runtime.componentReady("llama-cpp");
+    const models = this.models
+      .list()
+      .filter((m) => m.use === "llm")
+      .map((m) => {
+        const ready = m.status.state === "installed" || m.status.state === "linked";
+        const profile = llmProfile(m.id);
+        return {
+          id: m.id,
+          label: m.name,
+          note: ready
+            ? `${Math.round(m.sizeBytes / 1e9)} GB · ~${profile.vramGb} GB VRAM · ${Math.round(profile.ctx / 1024)}k context`
+            : "not installed — Settings → Models",
+          available: serverReady && ready,
+          description: m.description,
+        };
+      });
+    return {
+      models,
+      server: {
+        ready: serverReady,
+        note: serverReady
+          ? "llama.cpp server installed"
+          : "Install the engine runtime (Settings → Engines) to get the llama.cpp server",
+      },
+      presets: TEXT_PRESETS.map(({ system: _system, ...p }) => ({
+        ...p,
+        // first installed preferred model, else the first installed model at all
+        defaultModel:
+          p.prefer.find((id) => models.some((m) => m.id === id && m.available)) ??
+          models.find((m) => m.available && m.id !== HUMANIZER_MODEL_ID)?.id ??
+          null,
+      })),
+      promptMax: 60000,
+      maxTokensMax: 16384,
+      notes: [
+        "One model is resident at a time; switching models reloads (~20-40 s for a 27B).",
+        "A 27B at Q5 needs most of the card — a render queued behind it evicts the LLM first.",
+      ],
+    };
+  }
+
   sfxCatalog() {
     const { providers } = this.settings.get();
     const moss = mossSfxPaths(this.settings);
@@ -694,8 +801,18 @@ export class Labs {
               : "no checkout with generate.py at D:/hunyuan3d — set engines.hunyuan3dDir",
           available,
         },
+        {
+          id: "idol",
+          label: "Idol · local",
+          note: "image → Gaussian splat (.ply) + mesh · ~30 s · ComfyUI",
+          available:
+            this.settings.get().engines.comfyMode === "managed"
+              ? this.runtime.componentReady("comfy") && this.models.ready("idol")
+              : true,
+        },
       ] satisfies LabEngine[],
       defaults: HUNYUAN3D_DEFAULTS,
+      idolDefaults: { numGaussians: IDOL_DEFAULTS.numGaussians },
       /* Octree resolution is the one knob worth putting in front of someone:
        * it sets both the detail the marching cubes can resolve and most of
        * the shape stage's cost. The labels say what each tier is FOR, because
@@ -984,7 +1101,29 @@ export class Labs {
          * sound — and that is also the only way to edit an existing clip on
          * this engine. Gated on its own 15.6 GB download. */
         reference: {
-          available: this.models.ready("minimax-h3-ref-gguf"),
+          available: this.models.ready("minimax-h3-ref-gguf") || this.models.ready("minimax-h3-ref-w4a8"),
+          /** which ref2va checkpoints a reference take can render on
+           * (payload.minimaxRefBase). Singularity is a full fine-tune: name a
+           * style in the prompt ("photorealistic", "cinematic CG") and keep
+           * it under ~5,000 characters. */
+          bases: [
+            { id: "stock", label: "Stock", available: true },
+            {
+              id: "singularity",
+              label: "Singularity v1.3",
+              note: "community fine-tune · name a style in the prompt",
+              available: this.models.ready("minimax-h3-singularity-w4a8"),
+            },
+          ],
+          /** akatz-ai Character Swap v1.5 (payload.minimaxCharSwap): one clip as
+           * <Video 1>, the character as <Picture 1>, Standard quality */
+          charSwap: {
+            available: this.models.ready("h3-charswap-lora"),
+            prompt:
+              "Replace the person in <Video 1> with the character in <Picture 1>. Keep the reference " +
+              "character's face, hair and clothing. Follow the source performance's pose, gaze, " +
+              "expression and movement. Preserve the scene and the other people.",
+          },
           limits: {
             images: 9,
             videos: 3,
@@ -1068,7 +1207,7 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
   const base = { priority: "interactive" as const, project: `/${project}`, payload };
   switch (payload.type) {
     case "image": {
-      const cloud = payload.model === "gpt-image-2";
+      const cloud = isFalImageModel(payload.model);
       return {
         ...base,
         title: title(payload.prompt),
@@ -1081,7 +1220,7 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
               : payload.model === "h3-image"
                 ? "MiniMax-H3-Image"
                 : cloud
-                ? "GPT Image 2 · fal.ai"
+                ? `${FAL_IMAGE_MODELS[payload.model].label} · fal.ai`
                 : "Krea 2",
         detail: [
           // an auto-sized cloud edit has no aspect of its own — it inherits
@@ -1096,10 +1235,11 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
           payload.mask ? "masked" : "",
           // says why a picture nobody asked for is in the queue
           payload.cover ? "cover art" : "",
-          cloud ? payload.quality ?? "high" : "",
+          // what the adapter will actually send — xhigh/max clamp to high on legacy
+          cloud ? clampFalImageQuality(payload.model, payload.quality) : "",
           payload.preset ?? "",
           cloud
-            ? falImageEstimate(payload.quality, payload.count, payload.width, payload.height)
+            ? falImageEstimate(payload.quality, payload.count, payload.width, payload.height, payload.model)
             : "",
         ]
           .filter(Boolean)
@@ -1231,14 +1371,29 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
           .join(" · "),
       };
     }
+    case "text": {
+      const preset = textPreset(payload.preset, payload.mode);
+      return {
+        ...base,
+        title: payload.name ?? title(payload.prompt),
+        kind: "text",
+        engine: payload.model.replace(/^llm-/, ""),
+        detail: [preset.label, `≤${payload.maxTokens} tokens`].join(" · "),
+      };
+    }
     case "model3d": {
       const stem = payload.source.split("/").pop() ?? payload.source;
       return {
         ...base,
         title: payload.name ?? stem.replace(/\.[^.]+$/, ""),
         kind: "model3d",
-        engine: "Hunyuan3D-2.1",
-        detail: [
+        engine: payload.engine === "idol" ? "Idol" : "Hunyuan3D-2.1",
+        detail: payload.engine === "idol" ? [
+          "Gaussian splat + mesh",
+          `${payload.numGaussians ?? IDOL_DEFAULTS.numGaussians} gaussians`,
+          payload.removeBackground === false ? "keeps alpha" : "",
+          payload.seed !== undefined ? `seed ${payload.seed}` : "",
+        ].filter(Boolean).join(" · ") : [
           payload.textured ? "shape + PBR texture" : "shape only",
           `octree ${payload.octree ?? HUNYUAN3D_DEFAULTS.octree}`,
           payload.textured ? `${payload.textureSize ?? HUNYUAN3D_DEFAULTS.textureSize}px maps` : "",

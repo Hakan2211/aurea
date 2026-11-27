@@ -36,6 +36,9 @@ import { DramaboxAdapter } from "./adapters/dramabox.js";
 import { MusicAdapter } from "./adapters/music.js";
 import { MinimaxMusicAdapter, MUSIC3_ENGINE_ID, music3Paths } from "./adapters/minimax-music.js";
 import { Hunyuan3dAdapter } from "./adapters/hunyuan3d.js";
+import { IdolAdapter } from "./adapters/idol.js";
+import { LlmTextAdapter } from "./adapters/llm-text.js";
+import { LLM_ENGINE_ID, LlmServer } from "./llm/server.js";
 import { Music3Worker } from "./adapters/minimax-music-worker.js";
 import { SeedVcAdapter } from "./adapters/seedvc.js";
 import { ReplicateRvcAdapter, rvcModelPath } from "./adapters/replicate-rvc.js";
@@ -85,6 +88,10 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
   // the MiniMax-Music3 pipeline stays loaded between songs; see
   // minimax-music-worker.ts for why (a cold start costs ~100s on this card)
   const music3 = new Music3Worker(() => music3Paths(settings));
+  // the Write lab's local LLMs — one warm llama-server the scheduler can evict
+  const llm = new LlmServer(runtime, models, comfy, () =>
+    path.join(settings.get().storage.dataRoot, "runtime", "logs"),
+  );
   const scheduler = new GpuScheduler({
     lock: new GpuLock(() => {
       const vf = settings.get().paths.videofastDir;
@@ -93,6 +100,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
     vram: { freeGb: () => monitor.freeGb() },
     engines: [
       { id: "comfy", warm: () => comfy.warm(), canEvict: () => comfy.canEvict(), evict: () => comfy.stop() },
+      { id: LLM_ENGINE_ID, warm: () => llm.warm(), canEvict: () => llm.canEvict(), evict: () => llm.evict() },
       {
         id: MUSIC3_ENGINE_ID,
         warm: () => music3.warm(),
@@ -112,6 +120,8 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       new MusicAdapter(settings, runtime, models),
       new MinimaxMusicAdapter(music3, comfy),
       new Hunyuan3dAdapter(settings, comfy),
+      new IdolAdapter(settings, comfy, models),
+      new LlmTextAdapter(llm),
       new FalSfxAdapter(settings),
       new MossSfxAdapter(settings, comfy),
       new ReplicateRvcAdapter(settings),
@@ -189,7 +199,12 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
         const source = path.relative(dataRoot, imported.primary).split(path.sep).join("/");
         engine.enqueue(
           labEnqueue(
-            { type: "model3d", engine: "hunyuan3d-2.1", source, ...job.payload.model3d },
+            {
+              type: "model3d",
+              ...job.payload.model3d,
+              engine: job.payload.model3d.engine ?? "hunyuan3d-2.1",
+              source,
+            },
             projectId,
           ),
         );
@@ -313,7 +328,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       };
     },
   });
-  const base: Omit<Context, "authed"> = { engine, monitor, settings, projects, labs, director, models, runtime, timelines, studio, prompts, ab, coverage, inbox, assembly };
+  const base: Omit<Context, "authed"> = { engine, monitor, settings, projects, labs, director, models, runtime, timelines, studio, prompts, ab, coverage, inbox, assembly, llm };
 
   const trpcHandler = createHTTPHandler({
     router: appRouter,
@@ -395,6 +410,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       inbox.close();
       comfy.close();
       music3.stop("studiod closing");
+      llm.stop();
       models.close();
       runtime.close();
       monitor.close();

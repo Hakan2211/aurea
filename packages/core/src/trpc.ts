@@ -14,6 +14,7 @@ import type { AbStore } from "./ab.js";
 import type { CoverageStore } from "./coverage.js";
 import type { InboxWatcher } from "./inbox.js";
 import type { AssemblyRunner } from "./assembly.js";
+import type { LlmServer } from "./llm/server.js";
 
 export interface Context {
   /** did the request present the boot token (HTTP bearer / WS connectionParams)? */
@@ -38,6 +39,8 @@ export interface Context {
   inbox?: InboxWatcher;
   /** scene-assembly batches (N1.1); absent in test contexts that don't need one */
   assembly?: AssemblyRunner;
+  /** the local llama-server (Write lab, local prompt enhance); absent in tests */
+  llm?: LlmServer;
 }
 
 const t = initTRPC.context<Context>().create();

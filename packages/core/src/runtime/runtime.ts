@@ -519,12 +519,36 @@ const COMFY_CATEGORIES = [
   "latent_upscale_models",
   "clip_vision",
   "controlnet",
+  // BiRefNet for Idol's backdrop cut (ComfyUI 0.45's RemoveBackground)
+  "background_removal",
 ];
 
 /** Categories mounted from a linked root. Includes "unet", which our own
  * store never uses but every real ComfyUI install does — it is where GGUF
  * diffusion weights actually live on disk. */
 const LINKED_CATEGORIES = [...COMFY_CATEGORIES, "unet"];
+
+/** llama.cpp's prebuilt Windows CUDA 12.4 binaries — llama-server is the
+ * Write lab's engine (OpenAI-compatible /v1/chat/completions). Two release
+ * assets: the build itself and the matching CUDA runtime DLLs, both unpacked
+ * flat into runtime/llama-cpp. CUDA 12.4 rather than 13.x because it is the
+ * build that needs the oldest driver; Qwen3.8 / Gemma-4 support is recent, so
+ * bump the tag rather than reaching for an older one. */
+export const LLAMA_SERVER_PIN = {
+  tag: "b12503",
+  assets: [
+    {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12503/llama-b12503-bin-win-cuda-12.4-x64.zip",
+      sizeBytes: 363875811,
+      sha256: "9df9b6316051ce258debb234b3475762eecd8721e6bb41474f0743d54aad08aa",
+    },
+    {
+      url: "https://github.com/ggml-org/llama.cpp/releases/download/b12503/cudart-llama-bin-win-cuda-12.4-x64.zip",
+      sizeBytes: 391443627,
+      sha256: "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+    },
+  ],
+};
 
 interface RuntimeRecord {
   python?: string;
@@ -537,6 +561,8 @@ interface RuntimeRecord {
    * at extraction, before the venv finishes — keeps resumes cheap while a
    * pin change still re-fetches) */
   repos?: Record<string, string>;
+  /** llama.cpp release tag unpacked into runtime/llama-cpp */
+  llama?: string;
   installedAt?: string;
 }
 
@@ -669,6 +695,13 @@ export class EngineRuntime extends EventEmitter {
           record.venvs?.[spec.id] ?? null,
         ),
       ),
+      component(
+        "llama-cpp",
+        "llama.cpp server (local LLMs)",
+        LLAMA_SERVER_PIN.tag,
+        this.llamaReady(record),
+        record.llama ?? null,
+      ),
     ];
     return {
       ready: components.every((c) => c.state === "ready"),
@@ -683,6 +716,7 @@ export class EngineRuntime extends EventEmitter {
     const record = this.record();
     if (id === "python") return this.pythonReady(record);
     if (id === "comfy") return this.comfyReady(record);
+    if (id === "llama-cpp") return this.llamaReady(record);
     const node = CUSTOM_NODES.find((s) => s.id === id);
     if (node) return this.nodeReady(node, record);
     const spec = VENV_ENGINES.find((s) => s.id === id);
@@ -699,6 +733,15 @@ export class EngineRuntime extends EventEmitter {
       fs.existsSync(path.join(this.comfyDir(), "main.py")) &&
       fs.existsSync(this.venvPython())
     );
+  }
+
+  /** runtime/llama-cpp/llama-server.exe — the Write lab spawns this */
+  llamaServerExe(): string {
+    return path.join(this.root(), "llama-cpp", process.platform === "win32" ? "llama-server.exe" : "llama-server");
+  }
+
+  private llamaReady(record: RuntimeRecord): boolean {
+    return record.llama === LLAMA_SERVER_PIN.tag && fs.existsSync(this.llamaServerExe());
   }
 
   private nodeReady(spec: CustomNodeSpec, record: RuntimeRecord): boolean {
@@ -756,6 +799,9 @@ export class EngineRuntime extends EventEmitter {
         if (!this.venvEngineReady(spec, this.record())) {
           await this.installVenvEngine(spec, ctrl.signal);
         }
+      }
+      if (process.platform === "win32" && !this.llamaReady(this.record())) {
+        await this.installLlamaCpp(ctrl.signal);
       }
     })()
       .then(() => this.live.clear())
@@ -1153,6 +1199,67 @@ export class EngineRuntime extends EventEmitter {
     this.writeExtraModelPaths(); // the nodes mount only appears once one exists
     this.saveRecord({ nodes: { ...this.record().nodes, [spec.id]: spec.version } });
     this.live.delete(spec.id);
+    this.publish();
+  }
+
+  /* ---------- llama.cpp ---------- */
+
+  /** Download + unpack the pinned llama.cpp build (sha256-verified, resumable).
+   * Public so a one-off script can install just this piece. */
+  async installLlamaCpp(signal: AbortSignal): Promise<void> {
+    const live = this.begin("llama-cpp");
+    const dest = path.join(this.root(), "llama-cpp");
+    const staging = path.join(this.root(), ".staging-llama-cpp");
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(staging, { recursive: true });
+    const total = LLAMA_SERVER_PIN.assets.reduce((n, a) => n + a.sizeBytes, 0);
+    let before = 0;
+    for (const asset of LLAMA_SERVER_PIN.assets) {
+      const name = asset.url.split("/").pop()!;
+      live.stage = `Downloading ${name}`;
+      this.publish();
+      const archive = path.join(this.root(), "downloads", name);
+      await downloadFile(
+        { url: asset.url, label: name, sizeBytes: asset.sizeBytes, sha256: asset.sha256 },
+        archive,
+        signal,
+        {
+          onBytes: (n) => {
+            live.progress = Math.min(80, ((before + n) / total) * 80);
+            live.detail = `${fmtBytes(before + n)} of ${fmtBytes(total)}`;
+            this.publish();
+          },
+        },
+      );
+      before += asset.sizeBytes;
+      live.stage = `Unpacking ${name}`;
+      this.publish();
+      await this.extract(archive, staging, signal);
+    }
+    // both zips are flat; a future layout with one top folder is taken too
+    const entries = fs.readdirSync(staging);
+    const root =
+      entries.length === 1 && fs.statSync(path.join(staging, entries[0])).isDirectory()
+        ? path.join(staging, entries[0])
+        : staging;
+    if (!fs.existsSync(path.join(root, "llama-server.exe"))) {
+      throw new Error(`unexpected llama.cpp archive layout: ${entries.slice(0, 8).join(", ")}`);
+    }
+    fs.rmSync(dest, { recursive: true, force: true });
+    fs.renameSync(root, dest);
+    fs.rmSync(staging, { recursive: true, force: true });
+    live.stage = "Checking";
+    live.progress = 95;
+    this.publish();
+    const out = await this.capture(this.llamaServerExe(), ["--version"], signal).catch((e: unknown) =>
+      String(e instanceof Error ? e.message : e),
+    );
+    live.detail = out.slice(0, 160); // capture() joins lines with spaces
+    for (const asset of LLAMA_SERVER_PIN.assets) {
+      fs.rmSync(path.join(this.root(), "downloads", asset.url.split("/").pop()!), { force: true });
+    }
+    this.saveRecord({ llama: LLAMA_SERVER_PIN.tag });
+    this.live.delete("llama-cpp");
     this.publish();
   }
 

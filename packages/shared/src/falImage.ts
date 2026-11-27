@@ -21,19 +21,71 @@ export const GPT_IMAGE_2_RATE_1MP: Record<string, number> = {
   auto: 0.219,
 };
 
+/** Indicative fal pricing for GPT Image 2.6 (Sunburst and Flare), USD per
+ * image at ~1 MP. Token-billed like 2 (fal lists $8 / $30 per 1M image
+ * input / output tokens and no per-size table), so these are spread across
+ * the ≈ $0.01–0.25 per-image band the sibling app quotes. "auto" may pick
+ * xhigh or max on its own, so it is priced as max. */
+export const GPT_IMAGE_26_RATE_1MP: Record<string, number> = {
+  low: 0.012,
+  medium: 0.05,
+  high: 0.15,
+  xhigh: 0.2,
+  max: 0.25,
+  auto: 0.25,
+};
+
+/* ---- the GPT Image model family on fal ----
+ * Ids are what the payload's `model` carries; endpoints live in the core
+ * adapter. 2.6 ships two variants: Sunburst (fine typography / layout, the
+ * recommended pick for lettering) and Flare (OpenAI's default). The original
+ * gpt-image-2 stays runnable so saved projects and drafts keep working, but
+ * it is labelled legacy everywhere it is listed. */
+export const GPT_IMAGE_26_SUNBURST = "gpt-image-2.6-sunburst";
+export const GPT_IMAGE_26_FLARE = "gpt-image-2.6-flare";
+export const GPT_IMAGE_2_LEGACY = "gpt-image-2";
+/** listing order: recommended first, legacy last */
+export const FAL_IMAGE_MODEL_IDS = [
+  GPT_IMAGE_26_SUNBURST,
+  GPT_IMAGE_26_FLARE,
+  GPT_IMAGE_2_LEGACY,
+] as const;
+
+/** quality tiers each endpoint's schema accepts (openai/gpt-image-2 stops at
+ * high; openai/gpt-image-2.6/* adds xhigh and max) */
+export const GPT_IMAGE_2_QUALITIES = ["auto", "low", "medium", "high"] as const;
+export const GPT_IMAGE_26_QUALITIES = ["auto", "low", "medium", "high", "xhigh", "max"] as const;
+export type FalImageQuality = (typeof GPT_IMAGE_26_QUALITIES)[number];
+
+const is26 = (model?: string) => !!model && model.startsWith("gpt-image-2.6");
+
+export function falImageQualities(model?: string): readonly FalImageQuality[] {
+  return is26(model) ? GPT_IMAGE_26_QUALITIES : GPT_IMAGE_2_QUALITIES;
+}
+
+/** a quality the model accepts — anything else (e.g. "max" left in a draft
+ * when switching back to legacy gpt-image-2) falls back to high */
+export function clampFalImageQuality(model: string | undefined, quality: string | undefined): FalImageQuality {
+  const tiers = falImageQualities(model) as readonly string[];
+  return quality && tiers.includes(quality) ? (quality as FalImageQuality) : "high";
+}
+
 /** cost scales with output pixels, normalised against 1024x1024 */
 function megapixelFactor(width?: number, height?: number): number {
   if (!width || !height) return 1;
   return Math.max(0.5, (width * height) / (1024 * 1024));
 }
 
+/** `model` picks the rate table; omitted → legacy gpt-image-2 rates */
 export function falImageEstimate(
   quality: string | undefined,
   count: number,
   width?: number,
   height?: number,
+  model?: string,
 ): string {
-  const rate = GPT_IMAGE_2_RATE_1MP[quality ?? "high"] ?? GPT_IMAGE_2_RATE_1MP.high;
+  const table = is26(model) ? GPT_IMAGE_26_RATE_1MP : GPT_IMAGE_2_RATE_1MP;
+  const rate = table[clampFalImageQuality(model, quality)] ?? table.high;
   const total = rate * megapixelFactor(width, height) * Math.max(1, count);
   // Two decimals is wrong at the cheap end: a low-quality image really costs
   // $0.015, and rounding that to "$0.01" under-reports the bill by a third.
@@ -45,7 +97,8 @@ export function falImageEstimate(
 }
 
 /* ---- fal's documented limits on an explicit {width, height} ----
- * Straight off the gpt-image-2 schema. Worth enforcing before the request: a
+ * Straight off the gpt-image-2 schema — and identical on every
+ * openai/gpt-image-2.6/* endpoint (checked against fal's openapi). Worth enforcing before the request: a
  * violation otherwise comes back as an opaque HTTP 422 after every reference
  * has been uploaded, and the numbers are non-obvious — a 512x512 request is
  * rejected for being too *small*. */

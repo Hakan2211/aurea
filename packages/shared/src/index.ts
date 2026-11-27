@@ -29,7 +29,7 @@ export type MinimaxDistillId = (typeof MINIMAX_DISTILL_IDS)[number];
 export const jobStatusSchema = z.enum(["running", "queued", "completed", "failed"]);
 export type JobStatus = z.infer<typeof jobStatusSchema>;
 
-export const jobKindSchema = z.enum(["video", "image", "tts", "music", "sfx", "model3d"]);
+export const jobKindSchema = z.enum(["video", "image", "tts", "music", "sfx", "model3d", "text"]);
 export type JobKind = z.infer<typeof jobKindSchema>;
 
 export const jobPrioritySchema = z.enum(["interactive", "preview", "batch"]);
@@ -86,7 +86,12 @@ export const videofastPayloadSchema = z.object({
  * out because two payloads carry the same set: the model3d job itself, and
  * the image job that draws a concept still *for* one (the 3D lab's prompt
  * mode is a two-stage chain and the settings have to survive the hand-off). */
+export const MODEL3D_ENGINES = ["hunyuan3d-2.1", "idol"] as const;
+export type Model3dEngine = (typeof MODEL3D_ENGINES)[number];
+
 export const model3dOptionsSchema = z.object({
+  /** which engine lifts the still; the model3d payload defaults it */
+  engine: z.enum(MODEL3D_ENGINES).optional(),
   /** asset title; absent = derived from the source image's filename */
   name: z.string().min(1).max(120).optional(),
   /** paint PBR textures after the shape pass. Off = an untextured grey mesh
@@ -103,6 +108,12 @@ export const model3dOptionsSchema = z.object({
   maxFaces: z.number().int().min(0).max(400000).optional(),
   /** baked texture resolution */
   textureSize: z.number().int().min(512).max(4096).optional(),
+  /** Idol: final gaussian count (rounded to x32). 262144 matches the octree
+   * density; more only oversamples the same points. */
+  numGaussians: z.number().int().min(16384).max(1048576).optional(),
+  /** Idol: cut the backdrop with BiRefNet first (off when the still already
+   * has alpha). Hunyuan3D always strips it itself. */
+  removeBackground: z.boolean().optional(),
 });
 export type Model3dOptions = z.infer<typeof model3dOptionsSchema>;
 
@@ -128,16 +139,19 @@ export const imagePayloadSchema = z.object({
   count: z.number().int().min(1).max(4).default(1),
   /** dataRoot-relative reference images, most important first. The usable
    * ceiling is per-model (labs.imageCatalog().refsMax): qwen-edit takes 3 —
-   * subject, then scene/prop, then style — while gpt-image-2 takes 16. This
+   * subject, then scene/prop, then style — while GPT Image 2.6 (and legacy
+   * gpt-image-2) take 16. This
    * cap is only the outer bound; the adapter rejects anything its model
    * can't actually encode. */
   refs: z.array(z.string()).max(16).default([]),
   /** dataRoot-relative inpainting mask — white marks the region to redraw.
    * Cloud edit models only; local graphs ignore it. */
   mask: z.string().optional(),
-  /** cloud-only knobs (gpt-image-2). Local ComfyUI models ignore all three:
-   * their equivalents are the steps/cfg sampler overrides above. */
-  quality: z.enum(["auto", "low", "medium", "high"]).optional(),
+  /** cloud-only knobs (GPT Image 2.6 Sunburst/Flare, legacy gpt-image-2).
+   * Local ComfyUI models ignore all three: their equivalents are the
+   * steps/cfg sampler overrides above. xhigh/max exist on 2.6 only — the
+   * adapter clamps them to high for legacy gpt-image-2. */
+  quality: z.enum(["auto", "low", "medium", "high", "xhigh", "max"]).optional(),
   outputFormat: z.enum(["png", "jpeg", "webp"]).optional(),
   /** "auto" lets the model infer output size from the references, which is
    * usually what you want for an edit; "aspect" uses aspect/width/height. */
@@ -696,6 +710,15 @@ export const videoPayloadSchema = z.object({
    * There are no keyframes in this mode — the ref2va node has no first/last
    * frame input, so a still that must be in the shot goes in as a reference. */
   minimaxRefs: minimaxRefsSchema.optional(),
+  /** which ref2va checkpoint a reference take renders on. "stock" = MiniMax's
+   * own head (w4a8 or GGUF); "singularity" = WarmBloodAban's Singularity v1.3
+   * full fine-tune (w4a8), when installed. Ignored outside reference mode. */
+  minimaxRefBase: z.enum(["stock", "singularity"]).optional(),
+  /** akatz-ai's H3 Character Swap LoRA (v1.5) on the ref2va head: the person
+   * in <Video 1> is replaced by the character in <Picture 1>, keeping the
+   * source performance. Needs one reference clip and one still; renders on
+   * the 8-step FL2V Turbo distill the adapter was trained beside. */
+  minimaxCharSwap: z.boolean().optional(),
   /** storyboard delivery: attach the finished take to this shot's videoTakes
    * (and move a boarded shot to "generated"), the way a finished keyframe
    * attaches to its shot's keyframes */
@@ -762,12 +785,44 @@ export function isMultiShotProse(prompt: string): boolean {
  * licensed in the EU, UK or South Korea. */
 export const model3dPayloadSchema = model3dOptionsSchema.extend({
   type: z.literal("model3d"),
-  engine: z.literal("hunyuan3d-2.1").default("hunyuan3d-2.1"),
+  /** "hunyuan3d-2.1" = textured mesh (GLB) from the Hunyuan3D checkout;
+   * "idol" = Comfy-Org's TripoSplat fine-tune in the managed ComfyUI — a 3D
+   * Gaussian splat (.ply) plus a mesh conversion (.glb) and an orbit preview */
+  engine: z.enum(MODEL3D_ENGINES).default("hunyuan3d-2.1"),
   /** dataRoot-relative concept still. A clean subject on a plain background
    * is what the model expects; anything else and the background is silently
    * removed first (u2net), which rarely improves the shape. */
   source: z.string().min(1),
 });
+
+/* ---------- text (local LLM) ---------- */
+
+/** What the Write lab asks a local model to do. The mode picks the default
+ * system prompt; `system` overrides it outright.
+ *   write    — long-form: scripts, satirical news copy, lyrics, outlines
+ *   expand   — a rough idea → one detailed generation prompt (image / video)
+ *   humanize — rewrite a draft so it reads human (the humanizer model);
+ *              names, numbers and quotes must survive verbatim
+ *   chat     — plain instruction following, no house system prompt */
+export const TEXT_MODES = ["write", "expand", "humanize", "chat"] as const;
+export type TextMode = (typeof TEXT_MODES)[number];
+
+export const textPayloadSchema = z.object({
+  type: z.literal("text"),
+  /** registry id of an installed or linked model with use "llm" */
+  model: z.string().min(1),
+  mode: z.enum(TEXT_MODES).default("write"),
+  /** a preset id from the text catalog (e.g. "satire-news", "expand-h3-video");
+   * picks the system prompt when `system` is absent */
+  preset: z.string().optional(),
+  system: z.string().max(20000).optional(),
+  prompt: z.string().min(1).max(60000),
+  maxTokens: z.number().int().min(16).max(16384).default(2048),
+  temperature: z.number().min(0).max(2).default(0.8),
+  /** asset title; absent = derived from the prompt */
+  name: z.string().min(1).max(120).optional(),
+});
+export type TextPayload = z.infer<typeof textPayloadSchema>;
 
 /* ---------- coverage pass ---------- */
 
@@ -811,6 +866,7 @@ export const jobPayloadSchema = z.discriminatedUnion("type", [
   musicPayloadSchema,
   sfxPayloadSchema,
   model3dPayloadSchema,
+  textPayloadSchema,
   coveragePayloadSchema,
   videoPayloadSchema,
   // declared below (timeline section) — z.lazy keeps the forward reference legal
@@ -907,6 +963,9 @@ export type MusicGenerate = z.input<typeof musicGenerateSchema>;
 export const sfxGenerateSchema = sfxPayloadSchema.omit({ type: true }).extend(projectField);
 export type SfxGenerate = z.input<typeof sfxGenerateSchema>;
 
+export const textGenerateSchema = textPayloadSchema.omit({ type: true }).extend(projectField);
+export type TextGenerate = z.input<typeof textGenerateSchema>;
+
 /** lift an image already in the library into a mesh */
 export const model3dGenerateSchema = model3dPayloadSchema
   .omit({ type: true })
@@ -923,6 +982,8 @@ export const model3dFromPromptSchema = z.object({
   subject: z.string().min(1).max(400),
   /** image engine id from the image-lab catalog */
   model: z.string().default("z-image"),
+  /** which 3D engine the concept still is chained into */
+  engine: z.enum(MODEL3D_ENGINES).default("hunyuan3d-2.1"),
   textured: z.boolean().default(true),
   seed: z.number().int().optional(),
   octree: z.number().int().min(128).max(512).optional(),
@@ -1241,11 +1302,19 @@ export const settingsSchema = z.object({
     })
     .default({}),
   providers: z.object({
-    default: z.enum(["claude", "openrouter", "ollama"]).default("claude"),
+    /** who answers prompt-enhance requests. "local" = the managed llama-server
+     * running providers.localLlmModel (the Director chat stays on Claude) */
+    default: z.enum(["claude", "openrouter", "ollama", "local"]).default("claude"),
+    /** registry id of the local GGUF model "local" uses for prompt enhance;
+     * null = the smallest installed one */
+    localLlmModel: z.string().nullable().default(null),
+    /** Hugging Face access token — sent only to huggingface.co downloads, and
+     * only needed for gated repos (Lightricks LoRAs). Empty = anonymous. */
+    hfToken: z.string().default(""),
     /** Claude Code model alias the Director runs on (resolved by the local CLI) */
     claudeModel: z.enum(["sonnet", "opus", "haiku"]).default("sonnet"),
     openrouterApiKey: z.string().default(""),
-    /** fal.ai key — unlocks the cloud engines: Seedance video, GPT Image 2 and
+    /** fal.ai key — unlocks the cloud engines: Seedance video, GPT Image 2.6 and
      * ElevenLabs sound effects (all paid per use) */
     falApiKey: z.string().default(""),
     /** Replicate token — unlocks RVC v2 voice training + conversion (paid per run) */
@@ -1331,7 +1400,15 @@ export const projectRenameSchema = z.object({
 
 /* ---------- asset library ---------- */
 
-export const libraryKindSchema = z.enum(["image", "video", "audio", "music", "sfx", "model3d"]);
+export const libraryKindSchema = z.enum([
+  "image",
+  "video",
+  "audio",
+  "music",
+  "sfx",
+  "model3d",
+  "text",
+]);
 export type LibraryKind = z.infer<typeof libraryKindSchema>;
 
 /* ---------- timeline (OTIO-shaped, exporter later) ---------- */
@@ -2320,7 +2397,9 @@ export type DirectorChatFile = z.infer<typeof directorChatFileSchema>;
 /* ---------- model manager ---------- */
 
 /** which lab a model powers ("utility" = pipeline stages like upscaling) */
-export const modelUseSchema = z.enum(["image", "video", "voice", "music", "utility"]);
+/** "llm" = a local GGUF text model served by the managed llama-server (Write lab);
+ * "3d" = image-to-3D weights (3D lab) */
+export const modelUseSchema = z.enum(["image", "video", "voice", "music", "utility", "llm", "3d"]);
 export type ModelUse = z.infer<typeof modelUseSchema>;
 
 /** One file of a model, downloaded to <dataRoot>/models/<modelId>/<name>. */
@@ -2419,6 +2498,8 @@ export const runtimeComponentIdSchema = z.enum([
   "chatterbox",
   "acestep",
   "seedvc",
+  // llama.cpp's llama-server (CUDA build) — the Write lab's local LLMs
+  "llama-cpp",
 ]);
 export type RuntimeComponentId = z.infer<typeof runtimeComponentIdSchema>;
 

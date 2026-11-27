@@ -33,6 +33,8 @@ import {
   MINIMAX_H3_REF_CONVENTIONAL,
   MINIMAX_H3_REF_MANAGED,
   MINIMAX_H3_REF_W4A8,
+  MINIMAX_H3_REF_SINGULARITY,
+  MINIMAX_H3_REF_SINGULARITY_CONVENTIONAL,
   MINIMAX_H3_W4A8,
   MINIMAX_TRAINED_MAX_SEC,
   MINIMAX_TURBO,
@@ -92,6 +94,11 @@ const MINIMAX_CAMERA_PHRASE: Record<string, string> = {
  * and the audio VAE either way. */
 export const MINIMAX_W4A8_MODEL_ID = "minimax-h3-w4a8";
 export const MINIMAX_REF_W4A8_MODEL_ID = "minimax-h3-ref-w4a8";
+/** Singularity v1.3 — an alternate ref2va head, opted into per take */
+export const MINIMAX_SINGULARITY_MODEL_ID = "minimax-h3-singularity-w4a8";
+/** akatz-ai's Character Swap v1.5 — a task adapter on the ref2va head */
+export const MINIMAX_CHARSWAP_MODEL_ID = "h3-charswap-lora";
+const MINIMAX_CHARSWAP_FILE = "h3_character_swap_v1.5.safetensors";
 
 /** Where "a long render" becomes "a render that will not survive". Not a model
  * limit — a 24 GB card's limit, and the point past which the estimate itself
@@ -326,8 +333,25 @@ export function minimaxModelNames(models: ModelManager) {
  * The two heads can also be in different FORMATS: the w4a8 fl2va can be
  * installed while ref2va is still GGUF. Mixing is fine — they are never loaded
  * together — so each head takes the best copy it has. */
-export function minimaxRefModelNames(models: ModelManager) {
+export function minimaxRefModelNames(
+  models: ModelManager,
+  refBase: "stock" | "singularity" = "stock",
+) {
   const base = minimaxModelNames(models);
+  if (refBase === "singularity") {
+    if (!models.ready(MINIMAX_SINGULARITY_MODEL_ID)) {
+      throw new Error(
+        "Singularity is not installed — Settings → Models → MiniMax-H3 Singularity v1.3, " +
+          "or set the Ref base back to Stock.",
+      );
+    }
+    return {
+      ...base,
+      refUnet: models.managedCopy(MINIMAX_SINGULARITY_MODEL_ID)
+        ? MINIMAX_H3_REF_SINGULARITY
+        : MINIMAX_H3_REF_SINGULARITY_CONVENTIONAL,
+    };
+  }
   if (models.ready(MINIMAX_REF_W4A8_MODEL_ID)) {
     return { ...base, refUnet: MINIMAX_H3_REF_W4A8 };
   }
@@ -388,8 +412,8 @@ export class MinimaxVideoAdapter implements EngineAdapter {
   /** The reference head is its own registry entry, so it can be linked while
    * the base set is managed (or the other way round) — see
    * minimaxRefModelNames. */
-  private refModelNames() {
-    return minimaxRefModelNames(this.models);
+  private refModelNames(refBase?: "stock" | "singularity") {
+    return minimaxRefModelNames(this.models, refBase);
   }
 
   start(job: Job, report: (p: AdapterProgress) => void): AdapterRun {
@@ -484,12 +508,36 @@ export class MinimaxVideoAdapter implements EngineAdapter {
        * (freeform plan §2.4) and the style tag counts as named */
       const styledPrompt = withStyleRefs(payload.prompt, refs);
       if (refs) {
-        if (!this.models.ready(MINIMAX_REF_MODEL_ID)) {
+        const singularity =
+          payload.minimaxRefBase === "singularity" && this.models.ready(MINIMAX_SINGULARITY_MODEL_ID);
+        if (
+          !singularity &&
+          !this.models.ready(MINIMAX_REF_MODEL_ID) &&
+          !this.models.ready(MINIMAX_REF_W4A8_MODEL_ID)
+        ) {
           throw new Error(
             "References need H3's ref2va head — a second 15.6 GB checkpoint alongside the base " +
               "weights. Settings → Models → MiniMax-H3 Reference (GGUF), or render this shot " +
               "without references.",
           );
+        }
+        if (payload.minimaxCharSwap) {
+          if (!this.models.ready(MINIMAX_CHARSWAP_MODEL_ID)) {
+            throw new Error(
+              "Character swap needs its LoRA — Settings → Models → MiniMax-H3 Character Swap LoRA v1.5.",
+            );
+          }
+          if (refs.videos.length < 1 || refs.images.length < 1) {
+            throw new Error(
+              "Character swap needs the source clip as <Video 1> and the character as <Picture 1> — " +
+                "add one reference clip and one reference still.",
+            );
+          }
+          if (tier === "final") {
+            throw new Error(
+              "Character swap is trained beside the 8-step Turbo distill — set Quality to Standard.",
+            );
+          }
         }
         if (payload.startFrame || payload.endFrame) {
           throw new Error(
@@ -528,7 +576,7 @@ export class MinimaxVideoAdapter implements EngineAdapter {
       /* Which weights this render resolved to, and therefore which loader
        * node it needs on the far end. The two heads are separate entries and
        * can be in separate formats, so the head decides. */
-      const refModels = this.refModelNames();
+      const refModels = this.refModelNames(refs ? payload.minimaxRefBase : undefined);
       const models = this.modelNames();
       const unetLoader = unetLoaderFor(refs ? refModels.refUnet : models.unet);
       /* "this render is on the 4-bit weights" — reported on the take. Read off
@@ -633,7 +681,13 @@ export class MinimaxVideoAdapter implements EngineAdapter {
        * LoRA whose keys mostly don't land. */
       let turbo: MinimaxTurbo | undefined;
       if (tier !== "final") {
-        const spec: MinimaxTurboSpec = resolveDistill(payload, tier, !!refs);
+        /* Character swap: the adapter's tested recipe is the FL2V 8-step
+         * Turbo at 1.0 on the ref2va head (er_sde / 8 steps / cfg 1 per its
+         * card), not the ref2v distill — so that weight, whatever the tier. */
+        const spec: MinimaxTurboSpec =
+          refs && payload.minimaxCharSwap
+            ? MINIMAX_TURBO.standard.fl2v
+            : resolveDistill(payload, tier, !!refs);
         if (spec.modelId && !this.models.ready(spec.modelId)) {
           throw new Error(
             `That render asks for the "${payload.minimaxDistill}" distill, whose weights are ` +
@@ -832,7 +886,20 @@ export class MinimaxVideoAdapter implements EngineAdapter {
           refAudioNames.push(await stage(rel, `ref-audio-${i}`, `reference audio ${i + 1}`));
         }
 
+        let adapterLora: { lora: string; strength: number } | undefined;
+        if (payload.minimaxCharSwap) {
+          const options = await client.comboOptions("LoraLoaderModelOnly", "lora_name");
+          const lora = findLora(options, MINIMAX_CHARSWAP_FILE);
+          if (!lora) {
+            throw new Error(
+              `${MINIMAX_CHARSWAP_FILE} is downloaded but the ComfyUI at ${url} doesn't list it — ` +
+                "restart it so it rescans its lora folder, and try again.",
+            );
+          }
+          adapterLora = { lora, strength: 1 };
+        }
         graph = minimaxH3RefGraph({
+          adapterLora,
           prompt,
           refImageNames,
           refVideos,
@@ -986,6 +1053,8 @@ export class MinimaxVideoAdapter implements EngineAdapter {
             ? { camera: { move: payload.cameraLora!.move, strength: cameraLora.strength } }
             : {}),
           ...(refs ? { mode: "ref2va", refs: describeRefs(refs) } : {}),
+          ...(refs && payload.minimaxRefBase === "singularity" ? { refBase: "singularity" } : {}),
+          ...(refs && payload.minimaxCharSwap ? { charSwap: true } : {}),
         },
       };
     })();

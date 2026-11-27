@@ -125,7 +125,7 @@ export class Hunyuan3dAdapter implements EngineAdapter {
   ) {}
 
   canRun(job: Job): boolean {
-    return job.payload?.type === "model3d";
+    return job.payload?.type === "model3d" && job.payload.engine === "hunyuan3d-2.1";
   }
 
   resources(): JobResources {

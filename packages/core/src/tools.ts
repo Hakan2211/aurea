@@ -19,6 +19,7 @@ import {
   minimaxRefVideoSchema,
   musicGenerateSchema,
   sfxGenerateSchema,
+  textGenerateSchema,
   productionAddEpisodeSchema,
   productionAddSceneSchema,
   productionAddShotSchema,
@@ -290,7 +291,7 @@ export function buildTools(api: StudiodApi): AureaTool[] {
       description:
         "What a lab can run on this machine: engines/models with availability, plus valid option values " +
         "(aspects, presets, voices, styles, resolutions).",
-      schema: { lab: z.enum(["image", "voice", "music", "sfx", "video"]) },
+      schema: { lab: z.enum(["image", "voice", "music", "sfx", "video", "text", "3d"]) },
       handler: async ({ lab }) => {
         if (lab === "video") {
           // the video lab has a second, live question — which LTX features the
@@ -314,6 +315,8 @@ export function buildTools(api: StudiodApi): AureaTool[] {
           voice: () => api.labs.voice.catalog.query(),
           music: () => api.labs.music.catalog.query(),
           sfx: () => api.labs.sfx.catalog.query(),
+          text: () => api.labs.text.catalog.query(),
+          "3d": () => api.labs.model3d.catalog.query(),
         };
         return json(await catalogs[lab]());
       },
@@ -340,7 +343,10 @@ export function buildTools(api: StudiodApi): AureaTool[] {
       name: "generate_image",
       title: "Generate image",
       description:
-        "Enqueue a local image generation (ComfyUI: z-image fast drafts, krea2 photoreal — both run managed). Returns the " +
+        "Enqueue an image generation. Local (ComfyUI: z-image fast drafts, krea2 photoreal — both run managed) is free; " +
+        "cloud via fal.ai is PAID per image: model 'gpt-image-2.6-sunburst' (recommended for lettering/layout) or " +
+        "'gpt-image-2.6-flare' (OpenAI default) — text-to-image, or up to 16 refs for an edit, quality " +
+        "auto|low|medium|high|xhigh|max (≈ $0.01–0.25/image). 'gpt-image-2' is legacy (quality up to high). Returns the " +
         "job — wait_for_job for the file. Check lab_catalog('image') for models/aspects/presets.",
       schema: withProjectDefault(imageGenerateSchema.omit({ project: true })),
       handler: async ({ project, ...payload }) => {
@@ -475,6 +481,25 @@ export function buildTools(api: StudiodApi): AureaTool[] {
       handler: async ({ project, ...payload }) => {
         await requireProject(project);
         return json(await api.labs.sfx.generate.mutate({ ...payload, project }));
+      },
+    }),
+
+    defineTool({
+      name: "generate_text",
+      title: "Generate text (local LLM)",
+      description:
+        "Enqueue a text job on a local LLM (llama.cpp on this GPU, $0.00). model = an available id " +
+        "from lab_catalog('text'); preset picks the house system prompt: 'script' (short-film / " +
+        "sitcom screenplay), 'satire-news' (deadpan satirical bulletin), 'lyrics' ([Verse]/[Chorus] " +
+        "tags for the Music lab), 'expand-h3-video' / 'expand-ltx' / 'expand-image' (rough idea → one " +
+        "engine-shaped prompt), 'humanize' (rewrite an AI-sounding draft; use the humanizer model), " +
+        "'chat' (no house prompt). `system` overrides the preset's prompt. The answer lands as a " +
+        "Markdown file on the project's text shelf — wait_for_job, then read the job's output. One " +
+        "model is resident at a time; a 27B needs most of the card, so do not interleave with renders.",
+      schema: withProjectDefault(textGenerateSchema.omit({ project: true })),
+      handler: async ({ project, ...payload }) => {
+        await requireProject(project);
+        return json(await api.labs.text.generate.mutate({ ...payload, project }));
       },
     }),
 

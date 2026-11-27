@@ -274,11 +274,20 @@ test("a look added in a later wave still seeds, and a deleted look stays deleted
 
 test("the LoRA-backed looks name their adapter by file and stay renderable without it", () => {
   const withLora = SHIPPED_LOOKS.filter((l) => l.payload.loras?.length);
-  /* Only the adapters that beat prose at one seed ride a look (measured
+  /* FUNCTION LoRAs are a different contract from style ones: the look exists
+   * to drive the adapter (a trigger word, a behaviour prose cannot ask for),
+   * so there is no prose-only arm to beat. Cinemagraph (2026-11-18) is the
+   * one: its CINEMAGRAPH_MOTION trigger is the look. Still LTX-only and still
+   * renderable as prose when the weight is absent — the loop below checks. */
+  const FUNCTION_LORA_LOOKS = ["look-cinemagraph"];
+  /* Only the STYLE adapters that beat prose at one seed ride a look (measured
    * 2026-09-02): anime and painterly. An adapter added here without that
    * record is the thing this test exists to catch. */
   assert.deepEqual(
-    withLora.map((l) => l.id).sort(),
+    withLora
+      .map((l) => l.id)
+      .filter((id) => !FUNCTION_LORA_LOOKS.includes(id))
+      .sort(),
     ["look-anime-cel", "look-oil-paint"],
     "a look carries a style LoRA only once an A/B shows it beating the prose",
   );

@@ -201,6 +201,57 @@ export function qwenEditGraph(
   return graph;
 }
 
+/** Kromoss loader names: DiT, the 8-step DMD2 LoRA, the 4-bit Qwen3.5-9B
+ * encoder (CLIPLoader type "moss_image") and the small Flux.2 VAE. */
+export interface KromossNames {
+  unet: string;
+  lora: string;
+  clip: string;
+  vae: string;
+}
+
+/** Kromoss (lodestones' MOSS-Image fine-tune) with its 8-step DMD2 LoRA.
+ * The graph is ComfyUI's official image_moss_image_t2i template (ComfyUI
+ * 0.45, comfy_extras/nodes_moss_image.py) minus its prompt-expander and
+ * skip-layer-guidance branches: the distill runs at cfg 1, where neither the
+ * negative nor SLG does anything. Card recipe: euler / simple, 8 steps, cfg 1,
+ * LoRA at 1.0. EmptyFlux2LatentImage because the VAE is Flux.2's. */
+export function kromossGraph(spec: ImageGraphSpec, names: KromossNames): ComfyGraph {
+  const snap = (v: number) => Math.max(256, Math.round(v / 16) * 16);
+  return {
+    unet: { inputs: { unet_name: names.unet, weight_dtype: "default" }, class_type: "UNETLoader" },
+    lora: {
+      inputs: { model: ["unet", 0], lora_name: names.lora, strength_model: 1.0 },
+      class_type: "LoraLoaderModelOnly",
+    },
+    clip: { inputs: { clip_name: names.clip, type: "moss_image", device: "default" }, class_type: "CLIPLoader" },
+    vae: { inputs: { vae_name: names.vae }, class_type: "VAELoader" },
+    positive: { inputs: { text: spec.prompt, clip: ["clip", 0] }, class_type: "CLIPTextEncode" },
+    negative: { inputs: { conditioning: ["positive", 0] }, class_type: "ConditioningZeroOut" },
+    latent: {
+      inputs: { width: snap(spec.width), height: snap(spec.height), batch_size: 1 },
+      class_type: "EmptyFlux2LatentImage",
+    },
+    sampler: {
+      inputs: {
+        seed: spec.seed,
+        steps: spec.steps ?? 8,
+        cfg: spec.cfg ?? 1.0,
+        sampler_name: "euler",
+        scheduler: "simple",
+        denoise: 1.0,
+        model: ["lora", 0],
+        positive: ["positive", 0],
+        negative: ["negative", 0],
+        latent_image: ["latent", 0],
+      },
+      class_type: "KSampler",
+    },
+    decode: { inputs: { samples: ["sampler", 0], vae: ["vae", 0] }, class_type: "VAEDecode" },
+    save: { inputs: { filename_prefix: "aurea", images: ["decode", 0] }, class_type: "SaveImage" },
+  };
+}
+
 /** MiniMax-H3-Image loader names. The text encoder belongs to a different
  * registry model (minimax-h3-gguf), so this has its own shape rather than
  * ModelNames. */

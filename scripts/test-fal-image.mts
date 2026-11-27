@@ -1,4 +1,4 @@
-/* GPT Image 2 adapter E2E against a mock fal.ai queue — proves the whole loop
+/* GPT Image 2.6 (Sunburst / Flare) + legacy GPT Image 2 adapter E2E against a mock fal.ai queue — proves the whole loop
  * without spending money: submit (auth header, N data-URI references, quality,
  * image_size auto vs explicit, num_images, output_format, mask_url), queue
  * polling, multi-image download into the job scratch dir with the same file
@@ -15,14 +15,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 const { SettingsStore } = await import("../packages/core/src/settings.js");
-const { FalImageAdapter, FAL_IMAGE_MODELS, GPT_IMAGE_2_MAX_REFS } = await import(
+const { FalImageAdapter, FAL_IMAGE_MODELS, GPT_IMAGE_2_MAX_REFS, GPT_IMAGE_26_MAX_REFS } = await import(
   "../packages/core/src/adapters/fal-image.js"
 );
 const { labEnqueue } = await import("../packages/core/src/labs.js");
-const { falImageEstimate, falSizeError } = await import("../packages/shared/src/falImage.js");
+const { falImageEstimate, falSizeError, falImageQualities, clampFalImageQuality } = await import(
+  "../packages/shared/src/falImage.js"
+);
 
 const MODEL_PATH = FAL_IMAGE_MODELS["gpt-image-2"].path;
 const GENERATE_PATH = FAL_IMAGE_MODELS["gpt-image-2"].generatePath!;
+/** every endpoint the mock queue answers on */
+const ALL_PATHS = new Set(
+  Object.values(FAL_IMAGE_MODELS).flatMap((m) => [m.path, m.generatePath!].map((p) => `/${p}`)),
+);
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -46,6 +52,59 @@ check(
 check(
   "catalog says 16 references",
   GPT_IMAGE_2_MAX_REFS === 16 && FAL_IMAGE_MODELS["gpt-image-2"].refsMax === 16,
+);
+
+/* ---- GPT Image 2.6: endpoints, tiers, pricing (fal openapi, 2026-11) ---- */
+const SUN = FAL_IMAGE_MODELS["gpt-image-2.6-sunburst"];
+const FLARE = FAL_IMAGE_MODELS["gpt-image-2.6-flare"];
+check(
+  "2.6 Sunburst maps to its fal endpoints",
+  SUN?.generatePath === "openai/gpt-image-2.6/sunburst/text-to-image" &&
+    SUN?.path === "openai/gpt-image-2.6/sunburst/edit",
+);
+check(
+  "2.6 Flare maps to its fal endpoints",
+  FLARE?.generatePath === "openai/gpt-image-2.6/flare/text-to-image" &&
+    FLARE?.path === "openai/gpt-image-2.6/flare/edit",
+);
+check(
+  "2.6 takes 16 refs, ≤4 images and a mask",
+  GPT_IMAGE_26_MAX_REFS === 16 && SUN.refsMax === 16 && SUN.countMax === 4 && SUN.mask && FLARE.mask,
+);
+check(
+  "2.6 offers xhigh/max, legacy stops at high",
+  falImageQualities("gpt-image-2.6-sunburst").join(",") === "auto,low,medium,high,xhigh,max" &&
+    falImageQualities("gpt-image-2").join(",") === "auto,low,medium,high",
+);
+check(
+  "a 2.6-only tier clamps to high on legacy",
+  clampFalImageQuality("gpt-image-2", "max") === "high" &&
+    clampFalImageQuality("gpt-image-2.6-flare", "max") === "max",
+);
+check(
+  "2.6 estimate: max ≈ $0.25, low ≈ $0.012",
+  falImageEstimate("max", 1, undefined, undefined, "gpt-image-2.6-sunburst") === "≈ $0.25" &&
+    falImageEstimate("low", 1, undefined, undefined, "gpt-image-2.6-flare") === "≈ $0.012",
+  `${falImageEstimate("max", 1, undefined, undefined, "gpt-image-2.6-sunburst")} / ${falImageEstimate("low", 1, undefined, undefined, "gpt-image-2.6-flare")}`,
+);
+const enq26 = labEnqueue(
+  {
+    type: "image",
+    prompt: "a hand-lettered poster",
+    model: "gpt-image-2.6-sunburst",
+    aspect: "3:2",
+    count: 1,
+    quality: "xhigh",
+    refs: [],
+  } as never,
+  "playground",
+);
+check(
+  "2.6 job card names the variant, tier and cost",
+  enq26.engine === "GPT Image 2.6 Sunburst · fal.ai" &&
+    enq26.detail.includes("xhigh") &&
+    enq26.detail.includes("≈ $0.20"),
+  `${enq26.engine} — ${enq26.detail}`,
 );
 
 const enq = labEnqueue(
@@ -86,7 +145,7 @@ const server = http.createServer((req, res) => {
   req.on("data", (c) => chunks.push(c));
   req.on("end", () => {
     const url = req.url ?? "";
-    if (req.method === "POST" && (url === `/${MODEL_PATH}` || url === `/${GENERATE_PATH}`)) {
+    if (req.method === "POST" && ALL_PATHS.has(url)) {
       sawAuth = String(req.headers.authorization ?? "");
       sawBody = JSON.parse(Buffer.concat(chunks).toString() || "{}");
       sawPath = url.slice(1);
@@ -324,6 +383,64 @@ try {
     "a bare aspect maps to fal's size preset",
     sawBody.image_size === "portrait_16_9",
     String(sawBody.image_size),
+  );
+
+  /* GPT Image 2.6: prompt-only → …/text-to-image with xhigh, no seed */
+  statusCalls = 0;
+  imagesToReturn = 1;
+  await adapter.start(
+    fakeJob("j-fal-26-t2i", {
+      model: "gpt-image-2.6-sunburst",
+      refs: [],
+      quality: "xhigh",
+      seed: 42,
+      sizeMode: "aspect",
+    }),
+    report,
+  ).done;
+  check(
+    "2.6 Sunburst prompt-only routes to its text-to-image endpoint",
+    sawPath === "openai/gpt-image-2.6/sunburst/text-to-image",
+    sawPath,
+  );
+  check(
+    "2.6 body carries xhigh and no seed (its schema has none)",
+    sawBody.quality === "xhigh" && !("seed" in sawBody) && !("image_urls" in sawBody),
+    Object.keys(sawBody).join(","),
+  );
+
+  /* GPT Image 2.6 Flare edit: 16 refs + mask + max */
+  statusCalls = 0;
+  await adapter.start(
+    fakeJob("j-fal-26-edit", {
+      model: "gpt-image-2.6-flare",
+      refs: refsOf(16),
+      quality: "max",
+      sizeMode: "auto",
+      mask: pool[0],
+    }),
+    report,
+  ).done;
+  check(
+    "2.6 Flare edit routes to …/flare/edit with 16 refs, mask and max",
+    sawPath === "openai/gpt-image-2.6/flare/edit" &&
+      (sawBody.image_urls as string[]).length === 16 &&
+      String(sawBody.mask_url).startsWith("data:image/") &&
+      sawBody.quality === "max" &&
+      sawBody.image_size === "auto",
+    `${sawPath} q=${sawBody.quality}`,
+  );
+
+  /* legacy gpt-image-2 handed a 2.6-only tier → clamped, seed still sent */
+  statusCalls = 0;
+  await adapter.start(
+    fakeJob("j-fal-legacy-clamp", { refs: refsOf(1), quality: "max", seed: 7 }),
+    report,
+  ).done;
+  check(
+    "legacy gpt-image-2 clamps max → high and keeps its old seed field",
+    sawPath === MODEL_PATH && sawBody.quality === "high" && sawBody.seed === 7,
+    `${sawPath} q=${sawBody.quality} seed=${sawBody.seed}`,
   );
 
   /* cancel propagates */

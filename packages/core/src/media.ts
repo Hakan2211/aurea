@@ -14,6 +14,9 @@ const MIME: Record<string, string> = {
   mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
   wav: "audio/wav", mp3: "audio/mpeg", flac: "audio/flac", ogg: "audio/ogg", m4a: "audio/mp4",
   glb: "model/gltf-binary", gltf: "model/gltf+json",
+  // Idol splats (download / external viewers) and Write-lab text
+  ply: "application/octet-stream", spz: "application/octet-stream",
+  md: "text/markdown; charset=utf-8", txt: "text/plain; charset=utf-8",
 };
 
 export function serveMedia(

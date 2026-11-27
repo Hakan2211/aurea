@@ -597,6 +597,27 @@ export const SHIPPED_LOOKS: VideoPreset[] = [
      * moved the props towards card but left a plush 3D subject, so it fails
      * the "visible difference" bar and the look ships on its prose. */
   }),
+  look({
+    id: "look-cinemagraph",
+    label: "Cinemagraph loop",
+    description:
+      "A locked-off photograph where one thing moves — steam, hair, water — in a seamless loop. Rides Lightricks' Cinemagraph LoRA.",
+    // enhancer off: it writes camera moves into the prompt, and the LoRA's
+    // whole point is a camera that never moves. Short, because a cinemagraph
+    // is a loop, not a scene.
+    payload: { ...LTX_LOOK, durationSec: 4, enhance: false },
+    cine: { angle: "eye", move: "static", lens: "deep", lighting: "universal.high-key" },
+    // CINEMAGRAPH_MOTION is the LoRA's trigger word, and the card's prompt
+    // scaffold follows it: name the ONE element that moves in the shot prompt
+    look:
+      "CINEMAGRAPH_MOTION. Tripod locked-off static camera, zero camera movement, the scene frozen like a photograph except for one subtle element in continuous gentle motion, seamless natural loop",
+    negative: `${NO_TEXT}, camera movement, pan, zoom, handheld shake, cuts, everything moving`,
+    /* Lightricks' card trains this for the dev model (30 steps, CFG 4, STG);
+     * here it rides the distilled int8 at 8 steps — experimental, unmeasured
+     * against prose alone. The panel drops the LoRA when it is not installed,
+     * so the look still renders as prose. */
+    loras: [{ name: "ltx-2.5-22b-lora-cinemagraph-0.9.safetensors", strength: 1 }],
+  }),
 ];
 
 /** a short stable digest of a shipped look's JSON — only ever compared to a

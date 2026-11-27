@@ -160,6 +160,31 @@ export class ModelManager extends EventEmitter {
     return bare ? parts[parts.length - 1] : [id, ...parts].join(path.sep);
   }
 
+  /** Bearer token for huggingface.co only — never sent to any other host
+   * (GitHub releases, mirrors). Gated repos (Lightricks) 401 without it. */
+  private authHeaders(url: string): Record<string, string> | undefined {
+    const token = this.settings.get().providers.hfToken?.trim();
+    if (!token) return undefined;
+    try {
+      if (new URL(url).hostname !== "huggingface.co") return undefined;
+    } catch {
+      return undefined;
+    }
+    return { authorization: `Bearer ${token}` };
+  }
+
+  /** Absolute path of one of a model's files on this machine — our managed
+   * copy first, else the linked root's. Non-Comfy consumers (llama-server,
+   * python runners) need a real path, not a loader name. null = not present. */
+  localPath(id: string, fileName?: string): string | null {
+    const info = this.registry.find((m) => m.id === id);
+    if (!info) return null;
+    const file = fileName ? info.files.find((f) => f.name === fileName) : info.files[0];
+    if (!file) return null;
+    if (this.managedPresent(info)) return path.join(this.dir(), info.id, file.name);
+    return this.linkedPath(file, this.settings.get().storage.modelRoots)?.file ?? null;
+  }
+
   /** Is this model runnable at all — downloaded by us, or linked from a root
    * the user already owns? Adapters preflight on this, not on "installed". */
   ready(id: string): boolean {
@@ -394,7 +419,13 @@ export class ModelManager extends EventEmitter {
     tick: (fileBytes: number) => void,
   ): Promise<void> {
     await downloadFile(
-      { url: file.url, label: file.name, sizeBytes: file.sizeBytes, sha256: file.sha256 },
+      {
+        url: file.url,
+        label: file.name,
+        sizeBytes: file.sizeBytes,
+        sha256: file.sha256,
+        headers: this.authHeaders(file.url),
+      },
       target,
       signal,
       {

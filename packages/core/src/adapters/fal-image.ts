@@ -2,8 +2,8 @@
  * path in Aurea that takes more than three reference images.
  *
  * Local qwen-edit tops out at 3 refs because ComfyUI's
- * TextEncodeQwenImageEditPlus only declares image1..image3. GPT Image 2 on
- * fal accepts 16, so a whole cast sheet plus a location plate plus style
+ * TextEncodeQwenImageEditPlus only declares image1..image3. GPT Image 2.6
+ * (Sunburst / Flare, and legacy GPT Image 2) on fal accepts 16, so a whole cast sheet plus a location plate plus style
  * frames can go into one edit instead of being triaged down to three.
  *
  * Runs on the cpu lane (the render happens in fal's cloud, not on this GPU).
@@ -16,7 +16,18 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { falImageEstimate, falSizeError, type ImageAspect, type Job } from "@aurea/shared";
+import {
+  falImageEstimate,
+  falSizeError,
+  GPT_IMAGE_26_FLARE,
+  GPT_IMAGE_26_QUALITIES,
+  GPT_IMAGE_26_SUNBURST,
+  GPT_IMAGE_2_LEGACY,
+  GPT_IMAGE_2_QUALITIES,
+  type FalImageQuality,
+  type ImageAspect,
+  type Job,
+} from "@aurea/shared";
 import type { SettingsStore } from "../settings.js";
 import { jobRunDir } from "./proc.js";
 import type { JobResources } from "../scheduler.js";
@@ -41,16 +52,53 @@ export interface FalImageModel {
   countMax: number;
   /** does the endpoint accept a mask_url for inpainting? */
   mask: boolean;
+  /** quality tiers the endpoint's schema accepts — anything else is clamped */
+  qualities: readonly FalImageQuality[];
+  /** legacy gpt-image-2 has always been sent `seed` (fal ignores it — neither
+   * schema declares one); 2.6 gets only fields its schema lists */
+  sendSeed: boolean;
 }
 
+/** fal's 2.6 edit endpoints cap image_urls at 16, same as gpt-image-2 */
+export const GPT_IMAGE_26_MAX_REFS = 16;
+
+/* Endpoints and fields checked against fal's queue openapi
+ * (fal.ai/api/openapi/queue/openapi.json?endpoint_id=openai/gpt-image-2.6/…):
+ * text-to-image takes prompt, image_size (preset | {width,height} | "auto"),
+ * quality auto|low|medium|high|xhigh|max, num_images ≤ 10, output_format,
+ * background, reasoning_effort; edit adds image_urls (≤ 16, required) and
+ * mask_url (white = redraw). No seed on either. */
 export const FAL_IMAGE_MODELS: Record<string, FalImageModel> = {
-  "gpt-image-2": {
+  [GPT_IMAGE_26_SUNBURST]: {
+    path: "openai/gpt-image-2.6/sunburst/edit",
+    generatePath: "openai/gpt-image-2.6/sunburst/text-to-image",
+    label: "GPT Image 2.6 Sunburst",
+    refsMax: GPT_IMAGE_26_MAX_REFS,
+    countMax: 4,
+    mask: true,
+    qualities: GPT_IMAGE_26_QUALITIES,
+    sendSeed: false,
+  },
+  [GPT_IMAGE_26_FLARE]: {
+    path: "openai/gpt-image-2.6/flare/edit",
+    generatePath: "openai/gpt-image-2.6/flare/text-to-image",
+    label: "GPT Image 2.6 Flare",
+    refsMax: GPT_IMAGE_26_MAX_REFS,
+    countMax: 4,
+    mask: true,
+    qualities: GPT_IMAGE_26_QUALITIES,
+    sendSeed: false,
+  },
+  /** legacy — kept so saved projects and drafts that name it still run */
+  [GPT_IMAGE_2_LEGACY]: {
     path: "openai/gpt-image-2/edit",
     generatePath: "openai/gpt-image-2",
     label: "GPT Image 2",
     refsMax: GPT_IMAGE_2_MAX_REFS,
     countMax: 4,
     mask: true,
+    qualities: GPT_IMAGE_2_QUALITIES,
+    sendSeed: true,
   },
 };
 
@@ -153,7 +201,10 @@ export class FalImageAdapter implements EngineAdapter {
       const fold = (p: string) =>
         payload.preset ? `${p}, ${payload.preset.toLowerCase()} style` : p;
       const count = Math.min(payload.count, model.countMax);
-      const quality = payload.quality ?? "high";
+      // xhigh/max are 2.6-only; a legacy run carrying one falls back to high
+      // rather than earning a 422
+      const asked = payload.quality ?? "high";
+      const quality = (model.qualities as readonly string[]).includes(asked) ? asked : "high";
       const format = payload.outputFormat ?? "png";
       // "auto" tells the model to match the references, which is the right
       // default for an edit; otherwise an explicit size wins over the aspect
@@ -175,6 +226,7 @@ export class FalImageAdapter implements EngineAdapter {
         count,
         explicit ? payload.width : undefined,
         explicit ? payload.height : undefined,
+        payload.model,
       );
 
       report({ progress: 5, stage: "Submitting to fal.ai", detail: `${quality} · ${estimate}` });
@@ -189,7 +241,7 @@ export class FalImageAdapter implements EngineAdapter {
           image_size: imageSize,
           num_images: count,
           output_format: format,
-          ...(payload.seed !== undefined ? { seed: payload.seed } : {}),
+          ...(model.sendSeed && payload.seed !== undefined ? { seed: payload.seed } : {}),
         }),
       });
       if (!submit.ok) {
