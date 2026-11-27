@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { falImageEstimate, falSizeError } from "@aurea/shared";
+import { clampFalImageQuality, falImageEstimate, falSizeError, type FalImageQuality } from "@aurea/shared";
 import { useImageLab } from "@/hooks";
 import { useDraft } from "@/useDraft";
 import type { PromptState } from "./promptState";
@@ -64,7 +64,7 @@ export function parseDeckImport(text: string): string[] {
 const modelRole = (m: { id: string; role?: string }) =>
   m.role ?? (m.id === "qwen-edit" ? "edit" : "generate");
 
-/** a model can serve both tabs — GPT Image 2 does, since fal routes a
+/** a model can serve both tabs — GPT Image 2.6 does, since fal routes a
  * prompt-only run and a referenced one to two endpoints of the same model */
 const modelDoes = (m: { id: string; role?: string }, want: "generate" | "edit") => {
   const role = modelRole(m);
@@ -225,7 +225,7 @@ export function useImageParams({
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, deckName, deckItems, deckModel, deckId]);
-  /** more than one edit model now (local qwen-edit, cloud gpt-image-2), so
+  /** more than one edit model now (local qwen-edit, cloud GPT Image 2.6), so
    * edit mode gets the same picker generate mode has */
   const editors = lab.models.filter((m) => modelDoes(m, "edit"));
   const editor = editors.find((m) => m.id === editorId) ?? editors[0];
@@ -247,6 +247,13 @@ export function useImageParams({
   const supportsAutoSize =
     mode !== "deck" && lab.autoSizeModels.includes(activeId) && (isCloud || mode === "edit");
   const sizeIsAuto = supportsAutoSize && autoSize;
+  /** the tiers this cloud model takes (2.6: up to xhigh/max; legacy
+   * gpt-image-2: up to high) and the draft quality clamped into them — a
+   * "max" left over from 2.6 must not be shown or sent to legacy */
+  const qualities = lab.qualitiesByModel[activeId] ?? lab.qualities;
+  const effectiveQuality: FalImageQuality = qualities.includes(quality)
+    ? (quality as FalImageQuality)
+    : clampFalImageQuality(activeId, quality);
 
   const adv = lab.advancedCfg;
   const defaults = adv.defaults[activeId];
@@ -262,7 +269,13 @@ export function useImageParams({
       ? { width: snapSize(num(width)!), height: snapSize(num(height)!) }
       : {};
   /** what this run will cost, live — same rate table the adapter bills from */
-  const estimate = falImageEstimate(quality, count, sizeOverride.width, sizeOverride.height);
+  const estimate = falImageEstimate(
+    effectiveQuality,
+    count,
+    sizeOverride.width,
+    sizeOverride.height,
+    activeId,
+  );
   /** fal rejects sizes the local engines accept (min total pixels, max edge,
    * 3:1 aspect) — catch it here rather than after the upload round-trip */
   const sizeIssue =
@@ -288,7 +301,7 @@ export function useImageParams({
   if (sizeOverride.width) customs.push(`Size ${sizeOverride.width}×${sizeOverride.height}`);
   if (num(steps) !== undefined) customs.push(`Steps ${steps}`);
   if (num(cfg) !== undefined) customs.push(`CFG ${cfg}`);
-  if (isCloud && quality !== "high") customs.push(`Quality: ${quality}`);
+  if (isCloud && effectiveQuality !== "high") customs.push(`Quality: ${effectiveQuality}`);
   if (isCloud && outputFormat !== "png") customs.push(`Format: ${outputFormat.toUpperCase()}`);
 
   const generate = () => {
@@ -324,7 +337,7 @@ export function useImageParams({
           // dead weight in the payload and a lie on the job card
           ...(isCloud
             ? {
-                quality: quality as "auto" | "low" | "medium" | "high",
+                quality: effectiveQuality,
                 outputFormat: outputFormat as "png" | "jpeg" | "webp",
                 sizeMode: sizeIsAuto ? ("auto" as const) : ("aspect" as const),
               }
@@ -354,7 +367,7 @@ export function useImageParams({
     prompt, setPrompt, chips, commitChips, rawMode, toggleRaw,
     modelId, setModelId, aspect, setAspect, preset, setPreset, seed, setSeed,
     count, setCount, width, setWidth, height, setHeight, steps, setSteps, cfg, setCfg,
-    quality, setQuality, outputFormat, setOutputFormat, autoSize, setAutoSize,
+    quality: effectiveQuality, qualities, setQuality, outputFormat, setOutputFormat, autoSize, setAutoSize,
     deckName, setDeckName, deckItems, setDeckItems, importOpen, setImportOpen,
     importText, setImportText, importParsed, deckLines,
     enhanceCtl, deckStore, deckId, setDeckId, deckPickOpen, setDeckPickOpen,

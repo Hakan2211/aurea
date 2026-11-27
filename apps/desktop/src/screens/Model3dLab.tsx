@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useDraft } from "@/useDraft";
-import { Box, Grid3x3, Image as ImageIcon, RotateCw, Sparkles, Trash2, X } from "lucide-react";
+import { Box, Download, Grid3x3, Image as ImageIcon, RotateCw, Sparkles, Trash2, X } from "lucide-react";
 import { useModel3dLab, type Model3dItem } from "@/hooks";
 import { GlbViewer } from "@/components/GlbViewer";
 import {
@@ -11,6 +11,7 @@ import {
   GenerateButton,
   GhostButton,
   LabDrawer,
+  ModelSelect,
   Progress,
   ScreenHeader,
   Segmented,
@@ -60,7 +61,10 @@ export function Model3dLab() {
 
   const { drawer, setDrawer, toggle } = useLabDrawer("3d", ["advanced"] as const);
 
-  const engine = lab.engines[0];
+  const [engineId, setEngineId] = useDraft<string>("model3d:engine", "hunyuan3d-2.1");
+  const engine = lab.engines.find((e) => e.id === engineId) ?? lab.engines[0];
+  const idol = engine?.id === "idol";
+  const [removeBg, setRemoveBg] = useDraft("model3d:removeBg", true);
   const selected: Model3dItem | undefined = useMemo(
     () => lab.items.find((i) => i.id === selectedId) ?? lab.items.find((i) => i.url),
     [lab.items, selectedId],
@@ -75,10 +79,14 @@ export function Model3dLab() {
   const customs: string[] = [];
   if (mode === "prompt" && conceptModel && conceptModel !== defaultDrawer)
     customs.push(`Drawn by ${lab.conceptModels.find((m) => m.id === conceptModel)?.label ?? conceptModel}`);
-  if (octree !== lab.defaults.octree)
-    customs.push(`Detail: ${lab.octreeChoices.find((c) => c.value === octree)?.label ?? octree}`);
-  if (!textured) customs.push("Untextured");
-  else if (textureSize !== lab.defaults.textureSize) customs.push(`Texture ${textureSize}px`);
+  if (idol) {
+    if (!removeBg) customs.push("Keep alpha");
+  } else {
+    if (octree !== lab.defaults.octree)
+      customs.push(`Detail: ${lab.octreeChoices.find((c) => c.value === octree)?.label ?? octree}`);
+    if (!textured) customs.push("Untextured");
+    else if (textureSize !== lab.defaults.textureSize) customs.push(`Texture ${textureSize}px`);
+  }
 
   const ready =
     mode === "prompt"
@@ -86,7 +94,9 @@ export function Model3dLab() {
       : source.length > 0;
   const submit = () => {
     if (!ready) return;
-    const shape = { textured, octree, ...(textured ? { textureSize } : {}) };
+    const shape = idol
+      ? { engine: "idol" as const, textured: false, removeBackground: removeBg }
+      : { engine: "hunyuan3d-2.1" as const, textured, octree, ...(textured ? { textureSize } : {}) };
     if (mode === "prompt")
       lab.fromPrompt({ subject: subject.trim(), model: drawnBy, ...shape });
     else lab.fromImage({ source, ...shape });
@@ -150,7 +160,11 @@ export function Model3dLab() {
                       selected.faces !== undefined
                         ? `${faces(selected.faces)} faces`
                         : "",
-                      selected.textured ? "PBR textured" : "untextured",
+                      selected.engine === "idol"
+                        ? "Idol mesh from a Gaussian splat"
+                        : selected.textured
+                          ? "PBR textured"
+                          : "untextured",
                       fmtBytes(selected.sizeBytes),
                     ]
                       .filter(Boolean)
@@ -158,6 +172,16 @@ export function Model3dLab() {
                   </p>
                 </div>
                 <div className="ml-auto flex items-center gap-1.5">
+                  {selected.splatUrl && (
+                    <a
+                      href={selected.splatUrl}
+                      download
+                      className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-fog transition hover:text-gold"
+                      title="The Gaussian splat itself (.ply) — open it in a splat viewer, Blender or a game engine"
+                    >
+                      <Download className="size-4" /> Splat .ply
+                    </a>
+                  )}
                   <GhostButton
                     onClick={() => setAutoRotate((v) => !v)}
                     className={autoRotate ? "text-gold" : undefined}
@@ -220,6 +244,12 @@ export function Model3dLab() {
                 { value: "image", label: "From an image", title: "Lift a still you already trust, as-is" },
               ]}
             />
+            <ModelSelect
+              value={engine?.id ?? ""}
+              onChange={setEngineId}
+              models={lab.engines}
+              className="w-56"
+            />
             <span className="min-w-0 flex-1 truncate text-2xs text-fog">
               {mode === "prompt"
                 ? "Name the object, not the photo. Aurea draws it centred on white with even light first — the framing the shape model expects — then lifts it into a mesh."
@@ -269,8 +299,8 @@ export function Model3dLab() {
           )}
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 truncate text-2xs text-fog" title={lab.license}>
-              {lab.license}
+            <span className="min-w-0 flex-1 truncate text-2xs text-fog" title={idol ? undefined : lab.license}>
+              {idol ? "Idol (Comfy-Org, TripoSplat fine-tune) · Apache 2.0 · splat + mesh" : lab.license}
             </span>
             <div className="ml-auto flex shrink-0 items-center gap-2">
               <AdvancedButton
@@ -309,6 +339,22 @@ export function Model3dLab() {
                 />
               </DrawerSection>
             )}
+            {idol ? (
+              <DrawerSection
+                title="Background"
+                note={
+                  removeBg
+                    ? "BiRefNet cuts the backdrop before the splat is sampled."
+                    : "Uses the still's own transparency — for a cut-out PNG with alpha."
+                }
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-cream">Remove background</span>
+                  <Toggle on={removeBg} onChange={() => setRemoveBg((v) => !v)} />
+                </div>
+              </DrawerSection>
+            ) : (
+            <>
             <DrawerSection title="Detail" note={lab.octreeChoices.find((c) => c.value === octree)?.note}>
               <ChoiceChips
                 value={octree}
@@ -337,6 +383,8 @@ export function Model3dLab() {
                 />
               )}
             </DrawerSection>
+            </>
+            )}
           </LabDrawer>
         )}
       </div>

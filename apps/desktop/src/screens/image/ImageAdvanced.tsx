@@ -17,7 +17,7 @@ import { LAST_SEED, type ImageParams } from "./useImageParams";
 
 export function ImageAdvanced({ p, onClose }: { p: ImageParams; onClose: () => void }) {
   const {
-    lab, mode, preset, setPreset, seed, setSeed, isCloud, quality, setQuality,
+    lab, mode, preset, setPreset, seed, setSeed, isCloud, quality, qualities, setQuality,
     outputFormat, setOutputFormat, width, setWidth, height, setHeight, steps, setSteps,
     cfg, setCfg, adv, defaults, sizeMax, sizeIsAuto, aspect, sizeIssue, customs,
   } = p;
@@ -78,12 +78,16 @@ export function ImageAdvanced({ p, onClose }: { p: ImageParams; onClose: () => v
       {isCloud && (
         <DrawerSection
           title="Quality"
-          note="Quality drives the bill — low is roughly a cent an image, high is ~15× that."
+          note={
+            qualities.includes("max")
+              ? "Quality drives the bill — low is roughly a cent an image, max is ~25× that. xhigh/max add detail and time."
+              : "Quality drives the bill — low is roughly a cent an image, high is ~15× that."
+          }
         >
           <ChoiceChips
             value={quality}
             onChange={setQuality}
-            options={lab.qualities.map((q) => ({ value: q, label: <span className="capitalize">{q}</span> }))}
+            options={qualities.map((q) => ({ value: q, label: <span className="capitalize">{q}</span> }))}
           />
         </DrawerSection>
       )}

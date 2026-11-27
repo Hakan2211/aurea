@@ -219,7 +219,12 @@ function ProvidersSection() {
     setFalApiKey,
     replicateApiToken,
     setReplicateApiToken,
+    hfToken,
+    setHfToken,
+    localEnhance,
+    setLocalEnhance,
   } = useSettings();
+  const [hfDraft, setHfDraft] = useState<string | null>(null);
   const [falDraft, setFalDraft] = useState<string | null>(null);
   const [replicateDraft, setReplicateDraft] = useState<string | null>(null);
   const active = defaultProvider;
@@ -274,7 +279,7 @@ function ProvidersSection() {
       <div className="rounded-2xl border hairline bg-surface/50 p-4">
         <div className="text-sm font-medium text-cream">fal.ai API key</div>
         <div className="mt-0.5 text-2xs text-fog">
-          Unlocks the Seedance cloud video engine in the Video Lab and GPT Image 2 in the Image Lab —
+          Unlocks the Seedance cloud video engine in the Video Lab and GPT Image 2.6 (Sunburst / Flare) in the Image Lab —
           the one edit model that takes up to 16 references, where local Qwen-Edit stops at 3 — and
           ElevenLabs sound effects in the Sound FX Lab ($0.002 per second). All bill to your fal
           account; the estimated cost shows before every render.
@@ -312,6 +317,39 @@ function ProvidersSection() {
           onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
           spellCheck={false}
           placeholder="r8_…"
+          className="mt-3 w-full rounded-lg border border-cream/10 bg-raised px-3 py-2 text-sm tabular-nums text-cream/90 focus:border-gold/35 focus:outline-none"
+        />
+      </div>
+      <div className="flex items-start gap-4 rounded-2xl border hairline bg-surface/50 p-4">
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium text-cream">Prompt enhance on a local LLM</div>
+          <div className="mt-0.5 text-2xs text-fog">
+            The labs' “Enhance” button runs on a model from the Write lab (llama.cpp on this GPU, free)
+            instead of Claude. The fast 9B is used when installed. It will not load beside a running
+            render — enhance waits for the card or tells you to switch back. The Director chat always
+            stays on Claude.
+          </div>
+        </div>
+        <Toggle on={localEnhance} onChange={() => setLocalEnhance(!localEnhance)} />
+      </div>
+      <div className="rounded-2xl border hairline bg-surface/50 p-4">
+        <div className="text-sm font-medium text-cream">Hugging Face access token</div>
+        <div className="mt-0.5 text-2xs text-fog">
+          Only needed for gated model repos (Lightricks' LTX LoRAs, e.g. Cinemagraph): accept the terms
+          on the model's Hugging Face page, then paste a read token here. Sent only to huggingface.co
+          downloads.
+        </div>
+        <input
+          type="password"
+          value={hfDraft ?? hfToken}
+          onChange={(e) => setHfDraft(e.target.value)}
+          onBlur={() => {
+            if (hfDraft !== null && hfDraft !== hfToken) setHfToken(hfDraft);
+            setHfDraft(null);
+          }}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          spellCheck={false}
+          placeholder="hf_…"
           className="mt-3 w-full rounded-lg border border-cream/10 bg-raised px-3 py-2 text-sm tabular-nums text-cream/90 focus:border-gold/35 focus:outline-none"
         />
       </div>

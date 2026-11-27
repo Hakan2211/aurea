@@ -1,5 +1,6 @@
 import { Checkbox } from "@/components/ui/Checkbox";
 import { SelectBox } from "@/components/ui/SelectBox";
+import { ChoiceChips } from "@/components/ui";
 import {
   ArrowLeftRight,
   AudioLines,
@@ -108,6 +109,7 @@ export function AdvancedDrawer({ p, onClose }: { p: VideoParams; onClose: () => 
     lab, ab, presets, setAbOpen, prompt, setPrompt, motion, setMotion,
     frameRel, setFrameRel, setPicking, endFrameRel, setEndFrameRel, loop, setLoop,
     simpleKeyframes, setSimpleKeyframes, minimaxRefs, setMinimaxRefs, importedRefs,
+    refBase, setRefBase, charSwap, setCharSwap,
     refImportError, stillImportError, presetLook, negative, setNegative,
     directorOn, setDirectorOn, keyframes, setKeyframes, beats, setBeats, blend, setBlend,
     audioRel, setAudioRel, audioOpen, setAudioOpen, lane, setLane, roomTone, setRoomTone,
@@ -1098,6 +1100,39 @@ export function AdvancedDrawer({ p, onClose }: { p: VideoParams; onClose: () => 
               importError={refImportError}
               onUseTag={insertTag}
             />
+            {lab.minimaxCharSwap.available && (
+              <label
+                className="mt-2.5 flex items-center gap-2 text-xs text-cream/85"
+                title="akatz-ai Character Swap v1.5 — replace the person in <Video 1> with the character in <Picture 1>"
+              >
+                <Checkbox
+                  checked={charSwap}
+                  onCheckedChange={(on) => {
+                    setCharSwap(!!on);
+                    if (on && !prompt.trim()) setPrompt(lab.minimaxCharSwap.prompt);
+                  }}
+                />
+                Character swap
+                <span className="text-2xs text-fog">
+                  one clip as &lt;Video 1&gt; + the character as &lt;Picture 1&gt; · Standard quality
+                </span>
+              </label>
+            )}
+            {lab.minimaxRefBases.some((b) => b.id === "singularity" && b.available) && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <span className="text-2xs uppercase tracking-wider text-fog">Ref base</span>
+                <ChoiceChips
+                  value={refBase}
+                  onChange={setRefBase}
+                  options={lab.minimaxRefBases
+                    .filter((b) => b.available)
+                    .map((b) => ({ value: b.id, label: b.label, title: b.note }))}
+                />
+                {refBase === "singularity" && (
+                  <span className="text-2xs text-fog">name a style in the prompt — “photorealistic”, “cinematic CG”</span>
+                )}
+              </div>
+            )}
           </DisclosureRow>
         </section>
 

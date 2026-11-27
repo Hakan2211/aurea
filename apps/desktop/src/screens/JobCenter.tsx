@@ -15,6 +15,7 @@ import {
   RotateCcw,
   X,
   AudioLines,
+  FileText,
 } from "lucide-react";
 import { useJobs, useSystem } from "@/hooks";
 import type { Job } from "@/data/sample";
@@ -31,6 +32,7 @@ const kindIcon = {
   music: FileMusic,
   sfx: AudioLines,
   model3d: Box,
+  text: FileText,
 } as const;
 
 const priorityChip: Record<Job["priority"], { tone: "gold" | "sage" | "muted"; label: string }> = {

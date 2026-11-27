@@ -10,6 +10,7 @@ import { ImageLab } from "@/screens/ImageLab";
 import { JobCenter } from "@/screens/JobCenter";
 import { MusicLab } from "@/screens/MusicLab";
 import { SfxLab } from "@/screens/SfxLab";
+import { WriteLab } from "@/screens/WriteLab";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { StudioScreen } from "@/screens/Studio";
 import { DeskScreen } from "@/screens/desk/DeskScreen";
@@ -74,6 +75,7 @@ export function App() {
             <Route path="voice" element={<VoiceLab />} />
             <Route path="music" element={<MusicLab />} />
             <Route path="sfx" element={<SfxLab />} />
+            <Route path="write" element={<WriteLab />} />
             <Route path="3d" element={<Model3dLab />} />
           </Route>
 

@@ -22,6 +22,7 @@ import type {
   Model3dGenerate,
   MusicGenerate,
   SfxGenerate,
+  TextGenerate,
   Production,
   ProductionAddEpisode,
   ProductionAddScene,
@@ -787,13 +788,15 @@ export function useImageLab() {
       upscaling: [] as string[],
       decks: [] as DeckProgress[],
       refsMax: 3,
-      /** per-model ref ceilings — local qwen-edit 3, cloud gpt-image-2 16 */
+      /** per-model ref ceilings — local qwen-edit 3, cloud GPT Image 2.6 16 */
       refsMaxByModel: {} as Record<string, number>,
       cloudModels: [] as string[],
       /** models a bulk deck may use — cloud models are excluded on purpose */
       deckModels: [] as string[],
       modelNotes: {} as Record<string, string>,
       qualities: [] as string[],
+      /** per-model quality tiers — 2.6 adds xhigh/max, legacy gpt-image-2 stops at high */
+      qualitiesByModel: {} as Record<string, string[]>,
       outputFormats: [] as string[],
       autoSizeModels: [] as string[],
       maskModels: [] as string[],
@@ -808,6 +811,7 @@ export function useImageLab() {
     extras.deckModels = catalog.deckModels ?? [];
     extras.modelNotes = catalog.modelNotes ?? {};
     extras.qualities = catalog.qualities ?? [];
+    extras.qualitiesByModel = catalog.qualitiesByModel ?? {};
     extras.outputFormats = catalog.outputFormats ?? [];
     extras.autoSizeModels = catalog.autoSizeModels ?? [];
     extras.maskModels = catalog.maskModels ?? [];
@@ -1432,6 +1436,11 @@ export interface Model3dItem {
   sizeBytes?: number;
   createdAt: string;
   license?: string;
+  /** which engine made it ("idol" = Gaussian splat + its mesh) */
+  engine?: string;
+  /** Idol: the .ply splat that sits next to the mesh — a download, since
+   * the GLB viewer cannot draw splats */
+  splatUrl?: string | null;
   generating?: { jobId: string; progress: number; stage: string };
 }
 
@@ -1458,7 +1467,13 @@ export function useModel3dLab() {
     const stills = (assets ?? []).filter((a) => a.kind === "image");
     const byRelPath = new Map(stills.map((a) => [a.relPath, a]));
 
-    const done: Model3dItem[] = (kindAssets ?? []).map((a) => ({
+    // Idol writes a mesh AND a splat; the shelf lists the mesh (it is what
+    // the viewer can show) and links the splat from it
+    const isSplat = (rel: string) => /\.(ply|spz)$/i.test(rel);
+    const splats = new Map(
+      (kindAssets ?? []).filter((a) => isSplat(a.relPath)).map((a) => [a.relPath, a]),
+    );
+    const done: Model3dItem[] = (kindAssets ?? []).filter((a) => !isSplat(a.relPath)).map((a) => ({
       id: a.relPath,
       name: a.meta?.title ?? a.name.replace(/\.[^.]+$/, ""),
       url: media ? media(a.url) : null,
@@ -1472,6 +1487,11 @@ export function useModel3dLab() {
       sizeBytes: a.sizeBytes,
       createdAt: a.createdAt,
       license: a.meta?.license,
+      engine: a.meta?.engine,
+      splatUrl: (() => {
+        const splat = splats.get(a.relPath.replace(/\.glb$/i, "-splat.ply"));
+        return splat && media ? media(splat.url) : null;
+      })(),
     }));
 
     // A prompt run is an image job that carries a model3d marker followed by
@@ -1504,6 +1524,7 @@ export function useModel3dLab() {
         { id: "hunyuan3d-2.1", label: "Hunyuan3D-2.1 · local", note: "not installed", available: false },
       ],
       defaults: catalog?.defaults ?? { shapeSteps: 50, octree: 384, maxFaces: 60000, textureSize: 1024 },
+      idolDefaults: catalog?.idolDefaults ?? { numGaussians: 262144 },
       octreeChoices:
         catalog?.octreeChoices ?? [{ value: 384, label: "Standard", note: "the shipping default" }],
       textureSizes: catalog?.textureSizes ?? [512, 1024, 2048],
@@ -1556,6 +1577,7 @@ const KIND_SWATCH: Record<LibraryKind, string> = {
   music: "bg-gradient-to-br from-[#2a3a2e] to-[#0b110d]",
   sfx: "bg-gradient-to-br from-[#3a2a3a] to-[#110b11]",
   model3d: "bg-gradient-to-br from-[#2f2a4a] to-[#0d0b16]",
+  text: "bg-gradient-to-br from-[#3a3626] to-[#12110b]",
 };
 
 const KIND_LABEL: Record<LibraryKind, string> = {
@@ -1565,6 +1587,7 @@ const KIND_LABEL: Record<LibraryKind, string> = {
   music: "Music",
   sfx: "Sound FX",
   model3d: "3D model",
+  text: "Text",
 };
 
 const fmtBytes = (b: number) =>
@@ -1603,6 +1626,12 @@ function toScreenAsset(a: CoreAsset, media: ((route: string) => string) | null):
       ["Location", a.relPath],
     ],
     tags: [a.project, a.kind],
+    createdAt: a.createdAt,
+    sizeBytes: a.sizeBytes,
+    project: a.project,
+    projectName: a.projectName,
+    ext: a.ext,
+    prompt: a.meta?.prompt,
   };
 }
 
@@ -1794,6 +1823,18 @@ export function useVideoLab() {
        * one missing key off that catalog throws in render, which blanks the
        * whole lab rather than dimming one panel. */
       minimaxRefsAvailable: catalog?.minimax?.reference?.available ?? false,
+      /** which ref2va checkpoints a reference take may use (Stock / Singularity);
+       * same optional chain — an old core simply has no choice to offer */
+      minimaxCharSwap: (catalog?.minimax?.reference?.charSwap ?? { available: false, prompt: "" }) as {
+        available: boolean;
+        prompt: string;
+      },
+      minimaxRefBases: (catalog?.minimax?.reference?.bases ?? []) as Array<{
+        id: "stock" | "singularity";
+        label: string;
+        note?: string;
+        available: boolean;
+      }>,
       /** Is the H3 Turbo distill downloaded? Same download-not-probe rule (and
        * the same renderer-outlives-core optional chain) as the reference head. */
       minimaxTurboAvailable: catalog?.minimax?.turbo?.available ?? false,
@@ -2575,6 +2616,14 @@ export function useSettings() {
       setReplicateApiToken(key: string) {
         update({ providers: { replicateApiToken: key.trim() } });
       },
+      hfToken: live?.providers.hfToken ?? "",
+      setHfToken(key: string) {
+        update({ providers: { hfToken: key.trim() } });
+      },
+      localEnhance: live?.providers.default === "local",
+      setLocalEnhance(on: boolean) {
+        update({ providers: { default: on ? "local" : "claude" } });
+      },
     };
   }, [live, disk, update]);
 }
@@ -2708,4 +2757,93 @@ export function useSfxLab() {
       removing: removeAssets.removing,
     };
   }, [catalog, kindAssets, jobsData, media, project, mutateAsync, mutation.isPending, cancelJob, removeAssets]);
+}
+
+/* ---------- Write lab (local LLMs) ---------- */
+
+export interface WriteTake {
+  id: string;
+  title: string;
+  prompt?: string;
+  model?: string;
+  /** dataRoot-relative .md — absent while generating */
+  relPath?: string;
+  url?: string;
+  createdAt?: string;
+  generating?: { progress: number; stage: string; tail?: string };
+}
+
+const WRITE_ROLL_MAX = 100;
+
+export function useWriteLab() {
+  const catalog = trpc.labs.text.catalog.useQuery().data;
+  const loaded = trpc.labs.text.loaded.useQuery(undefined, { refetchInterval: 5000 }).data;
+  const { media, project, invalidate, jobsData, kindAssets } = useLabData("text");
+  const mutation = trpc.labs.text.generate.useMutation(invalidate);
+  const { mutateAsync } = mutation;
+  const unload = trpc.labs.text.unload.useMutation();
+  const { mutate: cancelJob } = trpc.jobs.cancel.useMutation(invalidate);
+  const removeAssets = useRemoveAssets();
+
+  return useMemo(() => {
+    const generate = (input: Omit<TextGenerate, "project">) => mutateAsync({ ...input, project });
+    const active = labJobs(jobsData, "text");
+    const takes: WriteTake[] = [
+      ...active.map((j) => ({
+        id: j.id,
+        title: j.title,
+        prompt: j.payload.prompt,
+        model: j.payload.model,
+        generating: { progress: j.progress, stage: j.stage ?? "Queued", tail: j.detail ?? undefined },
+      })),
+      ...(kindAssets ?? [])
+        .slice()
+        .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
+        .map((a) => ({
+          id: a.id,
+          title: a.meta?.title?.trim() || unslug(strip(a.name)),
+          prompt: a.meta?.prompt,
+          model: a.meta?.engine,
+          relPath: a.relPath,
+          url: media ? media(a.url) : undefined,
+          createdAt: a.createdAt,
+        })),
+    ].slice(0, WRITE_ROLL_MAX);
+    const offline = "studio service not reachable — restart it to load the Write lab";
+    return {
+      models: catalog?.models ?? [],
+      presets: catalog?.presets ?? [],
+      server: catalog?.server ?? { ready: false, note: offline },
+      notes: catalog?.notes ?? [],
+      promptMax: catalog?.promptMax ?? 60000,
+      maxTokensMax: catalog?.maxTokensMax ?? 16384,
+      offline: !catalog,
+      loadedModel: loaded?.model ?? null,
+      unload: () => unload.mutate(),
+      takes,
+      failures: labFailures(jobsData, "text"),
+      generate,
+      submitting: mutation.isPending,
+      cancel: (jobId: string) => cancelJob({ id: jobId }),
+      remove: removeAssets.remove,
+    };
+  }, [catalog, loaded, kindAssets, jobsData, media, project, mutateAsync, mutation.isPending, cancelJob, removeAssets, unload]);
+}
+
+/** the text of one finished Write take, fetched from the media route */
+export function useTakeText(url: string | undefined) {
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    setText(null);
+    fetch(url)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((t) => live && setText(t))
+      .catch(() => live && setText(""));
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return text;
 }

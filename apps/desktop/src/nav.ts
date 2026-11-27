@@ -62,6 +62,7 @@ export const AREAS: Area[] = [
       { key: "music", label: "Music", hint: "Beds, stings and themes" },
       { key: "sfx", label: "Sound FX", hint: "Whooshes, hits, foley, ambience" },
       { key: "3d", label: "3D", hint: "Props and sets as 3D models" },
+      { key: "write", label: "Write", hint: "Scripts, satire, lyrics and prompts on a local LLM" },
     ],
   },
   {

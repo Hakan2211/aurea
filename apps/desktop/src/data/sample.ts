@@ -22,7 +22,7 @@ export type JobStatus = "running" | "queued" | "completed" | "failed";
 export interface Job {
   id: string;
   title: string;
-  kind: "video" | "image" | "tts" | "music" | "sfx" | "model3d";
+  kind: "video" | "image" | "tts" | "music" | "sfx" | "model3d" | "text";
   engine: string;
   status: JobStatus;
   progress: number;
@@ -449,7 +449,7 @@ export const musicLab = {
 
 /* ---------- asset library ---------- */
 
-export type LibraryKind = "image" | "video" | "audio" | "music" | "sfx" | "model3d";
+export type LibraryKind = "image" | "video" | "audio" | "music" | "sfx" | "model3d" | "text";
 
 export interface LibraryAsset {
   id: string;
@@ -470,6 +470,14 @@ export interface LibraryAsset {
   /** inspector metadata rows */
   info: [string, string][];
   tags: string[];
+  /** sort / filter keys — present on live assets, absent on sample data */
+  createdAt?: string;
+  sizeBytes?: number;
+  project?: string;
+  projectName?: string;
+  ext?: string;
+  /** the brief a take was generated from, when its sidecar kept one */
+  prompt?: string;
 }
 
 export const assetLibrary = {
@@ -956,9 +964,23 @@ export const imageLab = {
       role: "both",
     },
     {
-      id: "gpt-image-2",
-      label: "GPT Image 2 · cloud",
+      id: "gpt-image-2.6-sunburst",
+      label: "GPT Image 2.6 Sunburst · cloud",
       note: "needs a fal.ai API key",
+      role: "both",
+      available: false,
+    },
+    {
+      id: "gpt-image-2.6-flare",
+      label: "GPT Image 2.6 Flare · cloud",
+      note: "needs a fal.ai API key",
+      role: "both",
+      available: false,
+    },
+    {
+      id: "gpt-image-2",
+      label: "GPT Image 2 · cloud · legacy",
+      note: "legacy · needs a fal.ai API key",
       role: "both",
       available: false,
     },

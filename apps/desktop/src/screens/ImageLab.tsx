@@ -44,7 +44,7 @@ import { useImageParams, type LabMode, type RefImage } from "@/screens/image/use
  * (Edit), model, shape and count; one drawer on the right holds Advanced, the
  * prompt library or the day-by-day history. All render state is
  * useImageParams, so the layout cannot change what a run sends. Engine roster:
- * Krea 2 default, z-image-turbo drafts, Qwen-Edit / GPT Image 2 edits. */
+ * Krea 2 default, z-image-turbo drafts, Qwen-Edit / GPT Image 2.6 edits. */
 
 /** stills the canvas renders before the "Show older" button takes over — the
  * roll can be hundreds deep, and mounting all of them costs a visible beat */

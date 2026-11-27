@@ -121,6 +121,10 @@ export function useVideoParams({
   const [simpleKeyframes, setSimpleKeyframes] = useDraft<DirectorKeyframe[]>(`${VIDEO_DRAFT}simpleKeyframes`, []);
   /** H3's OTHER head: things the shot must carry rather than a frame it starts
    * on. Non-empty switches the render to ref2va, which has no keyframes at all. */
+  /** which ref2va checkpoint a reference take renders on */
+  const [refBase, setRefBase] = useDraft<"stock" | "singularity">(`${VIDEO_DRAFT}refBase`, "stock");
+  /** akatz-ai Character Swap on the reference head */
+  const [charSwap, setCharSwap] = useDraft(`${VIDEO_DRAFT}charSwap`, false);
   const [minimaxRefs, setMinimaxRefs] = useDraft<MinimaxRefs>(`${VIDEO_DRAFT}minimaxRefs`, {
     images: [],
     imageRoles: [],
@@ -763,6 +767,8 @@ export function useVideoParams({
         ? { move: cameraMove, strength: cameraStrength }
         : undefined,
     minimaxRefs: refsOn ? minimaxRefs : undefined,
+    minimaxRefBase: refsOn && refBase === "singularity" ? "singularity" : undefined,
+    minimaxCharSwap: refsOn && charSwap && lab.minimaxCharSwap.available ? true : undefined,
     // the lane owns dialogue once the Director is on: leaving the
     // simple field set would put a take back at 0s that the user may
     // have just taken off the lane
@@ -847,6 +853,8 @@ export function useVideoParams({
   if (payload.loras?.length) customs.push(`${payload.loras.length} adapter LoRA${payload.loras.length === 1 ? "" : "s"}`);
   if (payload.audio) customs.push("Voice take (lip-sync)");
   if (payload.minimaxRefs) customs.push(`${refCount} reference${refCount === 1 ? "" : "s"}`);
+  if (payload.minimaxRefBase === "singularity") customs.push("Singularity base");
+  if (payload.minimaxCharSwap) customs.push("Character swap");
   if (payload.cine) customs.push("Shot picks");
   if (payload.negativePrompt && !presetId) customs.push("Negative prompt");
   if (motion !== lab.motionStrength) customs.push(`Motion ${motion.toFixed(2)}`);
@@ -858,6 +866,7 @@ export function useVideoParams({
     frameRel, setFrameRel, picking, setPicking, noStartFrame, setNoStartFrame,
     endFrameRel, setEndFrameRel, loop, setLoop, simpleKeyframes, setSimpleKeyframes,
     minimaxRefs, setMinimaxRefs, importedRefs, refImportError, stillImportError,
+    refBase, setRefBase, charSwap, setCharSwap,
     presetLook, negative, setNegative, directorOn, setDirectorOn, keyframes, setKeyframes,
     beats, setBeats, blend, setBlend, audioRel, setAudioRel, audioOpen, setAudioOpen,
     lane, setLane, roomTone, setRoomTone, motionRef, setMotionRef, castRefs, setCastRefs,
