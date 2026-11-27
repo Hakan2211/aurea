@@ -478,6 +478,8 @@ export interface LibraryAsset {
   ext?: string;
   /** the brief a take was generated from, when its sidecar kept one */
   prompt?: string;
+  /** display name of the model/engine that made it, when known */
+  model?: string;
 }
 
 export const assetLibrary = {

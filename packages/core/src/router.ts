@@ -107,7 +107,7 @@ import { roomTonePrompt } from "./take-verify.js";
 import { normalizeProject } from "./normalize.js";
 import { labEnqueue } from "./labs.js";
 import { buildIsStale } from "./buildstamp.js";
-import { removeAssets, scanLibrary, transcodeAsset } from "./library.js";
+import { removeAssets, scanLibrary, transcodeAsset, withJobProvenance } from "./library.js";
 import { listVideofastAccounts } from "./videofast.js";
 import { createCallerFactory, procedure, router, type Context } from "./trpc.js";
 
@@ -275,9 +275,12 @@ export const appRouter = router({
 
   library: router({
     /** every real file in every project's assets tree, newest first */
-    list: procedure.query(({ ctx }) => ({
-      assets: scanLibrary(ctx.settings.get().storage.dataRoot, ctx.projects),
-    })),
+    list: procedure.query(({ ctx }) => {
+      const dataRoot = ctx.settings.get().storage.dataRoot;
+      return {
+        assets: withJobProvenance(scanLibrary(dataRoot, ctx.projects), ctx.engine.snapshot(), dataRoot),
+      };
+    }),
 
     /** delete files from disk for good — the folder IS the database, so there
      * is no trash to move them to and no row to soft-delete */

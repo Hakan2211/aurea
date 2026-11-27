@@ -1550,6 +1550,8 @@ export const assetMetaSchema = z.object({
   text: z.string().optional(),
   /** voice/character id the take was spoken with */
   voice: z.string().optional(),
+  /** the seed a still or take was rendered with, when the request pinned one */
+  seed: z.number().int().optional(),
   /** 3D: triangle count of the delivered mesh, and whether it carries PBR
    * maps or is bare geometry — the two things you need to know about a model
    * before opening it */

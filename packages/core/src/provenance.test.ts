@@ -249,3 +249,63 @@ test("a sequence that already has every lane is handed back untouched", () => {
 
   assert.deepEqual(tl.tracks, tracks, "mute and gain settings are not reset");
 });
+
+/** a finished image job whose png is sitting in a scratch dir */
+function imageJob(dataRoot: string): Job {
+  const out = path.join(dataRoot, "run-img", "still.png");
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, "PNG");
+  return {
+    id: "ji",
+    title: "Hallway",
+    kind: "image",
+    engine: "comfy",
+    status: "completed",
+    progress: 100,
+    priority: "interactive",
+    project: "show",
+    output: out,
+    payload: { type: "image", prompt: "an empty hallway, 35mm", model: "krea2", aspect: "3:2", count: 1, refs: [], seed: 42 },
+  } as unknown as Job;
+}
+
+test("a still remembers which model drew it, from what brief — without an origin the Image lab would filter on", () => {
+  const { dataRoot, settings } = scratch();
+  const projects = new ProjectStore(settings);
+  projects.create("Show");
+  const still = projects.importJobOutput(imageJob(dataRoot))!;
+  const meta = sidecarFor(still);
+  assert.equal(meta.engine, "krea2");
+  assert.equal(meta.prompt, "an empty hallway, 35mm");
+  assert.equal(meta.seed, 42);
+  assert.equal(meta.origin, undefined);
+});
+
+test("files that predate provenance borrow it from the job history; a sidecar still wins", async () => {
+  const { withJobProvenance } = await import("./library.js");
+  const dataRoot = "/data";
+  const base = {
+    kind: "image" as const,
+    project: "show",
+    projectName: "Show",
+    url: "/media/x",
+    sizeBytes: 1,
+    createdAt: new Date().toISOString(),
+    ext: "png",
+  };
+  const job = { ...imageJob(fs.mkdtempSync(path.join(os.tmpdir(), "aurea-prov-"))), output: "projects/show/assets/image/a.png" };
+  const [old, kept, stranger] = withJobProvenance(
+    [
+      { ...base, id: "a", name: "a.png", relPath: "projects/show/assets/image/a.png" },
+      { ...base, id: "b", name: "b.png", relPath: "projects/show/assets/image/b.png" },
+      { ...base, id: "c", name: "c.png", relPath: "projects/show/assets/image/c.png", meta: { engine: "z-image", prompt: "own" } },
+    ],
+    [job, { ...job, output: "projects/show/assets/image/c.png" }],
+    dataRoot,
+  );
+  assert.equal(old.meta?.engine, "krea2");
+  assert.equal(old.meta?.prompt, "an empty hallway, 35mm");
+  assert.equal(kept.meta, undefined, "no job, no invented provenance");
+  assert.equal(stranger.meta?.engine, "z-image");
+  assert.equal(stranger.meta?.prompt, "own");
+});

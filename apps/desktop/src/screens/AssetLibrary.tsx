@@ -108,7 +108,7 @@ const sorters: Record<Sort, (a: LibraryAsset, b: LibraryAsset) => number> = {
 };
 
 /** list-view column template — header and rows share it */
-const LIST_COLS = "grid-cols-[56px_minmax(0,1fr)_90px_140px_80px_130px_48px]";
+const LIST_COLS = "grid-cols-[56px_minmax(0,1fr)_90px_minmax(0,160px)_minmax(0,140px)_72px_120px_48px]";
 
 const isAudio = (a: LibraryAsset) => a.kind === "audio" || a.kind === "music" || a.kind === "sfx";
 const ageMs = (a: LibraryAsset) => (a.createdAt ? Date.now() - Date.parse(a.createdAt) : Infinity);
@@ -220,9 +220,12 @@ function CollectionsPanel({
 
 /* ---------- center: grid / list ---------- */
 
+/** The caller positions it (`absolute inset-0` inside a sized box). It must
+ * not set `relative` itself: next to the caller's `absolute`, whichever rule
+ * Tailwind emits later wins, and `relative` collapsed every thumbnail to 0 px. */
 function Thumb({ asset, className }: { asset: LibraryAsset; className?: string }) {
   return (
-    <div className={cx("relative overflow-hidden", asset.swatch, className)}>
+    <div className={cx("overflow-hidden", asset.swatch, className)}>
       {asset.url && asset.kind === "image" && (
         <img src={asset.url} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
       )}
@@ -319,9 +322,16 @@ function AssetCard({ asset, active, liked, onSelect, onOpen, onLike }: ItemProps
           </span>
         )}
       </div>
-      <div className="flex items-baseline justify-between gap-2 px-2.5 py-2">
-        <span className="truncate text-xs text-cream/90">{asset.name}</span>
-        <span className="shrink-0 text-2xs tabular-nums text-fog">{asset.meta}</span>
+      <div className="px-2.5 py-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="truncate text-xs text-cream/90" title={asset.name}>{asset.name}</span>
+          <span className="shrink-0 text-2xs tabular-nums text-fog">{asset.meta}</span>
+        </div>
+        {asset.model && (
+          <div className="mt-0.5 truncate text-2xs text-fog" title={asset.model}>
+            {asset.model}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -350,6 +360,7 @@ function AssetRow({ asset, active, liked, onSelect, onOpen, onLike }: ItemProps)
       <span className="flex items-center gap-1.5 text-fog">
         <Icon size={12} /> {kindLabels[asset.kind]}
       </span>
+      <span className="truncate text-cream/75" title={asset.model}>{asset.model ?? "—"}</span>
       <span className="truncate text-fog">{asset.projectName ?? "—"}</span>
       <span className="tabular-nums text-fog">{asset.meta}</span>
       <span className="tabular-nums text-fog">{fmtDate(asset.createdAt)}</span>
@@ -412,6 +423,9 @@ function GridPanel({
   formats,
   format,
   setFormat,
+  models,
+  model,
+  setModel,
   shown,
   assetId,
   onSelect,
@@ -430,6 +444,9 @@ function GridPanel({
   formats: string[];
   format: string | null;
   setFormat: (f: string | null) => void;
+  models: string[];
+  model: string | null;
+  setModel: (m: string | null) => void;
   shown: LibraryAsset[];
   assetId: string;
   onSelect: (id: string) => void;
@@ -449,7 +466,7 @@ function GridPanel({
   const slice = shown.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
 
   // a different set starts again from page 1
-  useEffect(() => setPage(0), [filter, query, sort, project, format]);
+  useEffect(() => setPage(0), [filter, query, sort, project, format, model]);
   useEffect(() => scroller.current?.scrollTo({ top: 0 }), [current]);
 
   // Ctrl/Cmd+F jumps to search (Ctrl K stays the app-wide command palette)
@@ -465,7 +482,7 @@ function GridPanel({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const activeFilters = (project ? 1 : 0) + (format ? 1 : 0);
+  const activeFilters = (project ? 1 : 0) + (format ? 1 : 0) + (model ? 1 : 0);
   const changeView = (v: "grid" | "list") => {
     setView(v);
     localStorage.setItem(VIEW_KEY, v);
@@ -492,7 +509,7 @@ function GridPanel({
             onKeyDown={(e) => {
               if (e.key === "Escape") setQuery("");
             }}
-            placeholder="Search by name, project, format or prompt…"
+            placeholder="Search by name, model, project, format or prompt…"
             className="min-w-0 flex-1 bg-transparent text-sm text-cream placeholder:text-fog focus:outline-none"
           />
           {query ? (
@@ -539,6 +556,20 @@ function GridPanel({
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
+              {models.length > 0 && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>Model</DropdownMenuLabel>
+                  <DropdownMenuRadioGroup value={model ?? ""} onValueChange={(v) => setModel(v || null)}>
+                    <DropdownMenuRadioItem value="">Any model</DropdownMenuRadioItem>
+                    {models.map((m) => (
+                      <DropdownMenuRadioItem key={m} value={m}>
+                        {m}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </>
+              )}
               {formats.length > 1 && (
                 <>
                   <DropdownMenuSeparator />
@@ -560,6 +591,7 @@ function GridPanel({
                     onSelect={() => {
                       setProject(null);
                       setFormat(null);
+                      setModel(null);
                     }}
                   >
                     <X size={13} /> Clear filters
@@ -628,6 +660,7 @@ function GridPanel({
                 <span />
                 <span>Name</span>
                 <span>Type</span>
+                <span>Model</span>
                 <span>Project</span>
                 <span>Size</span>
                 <span>Created</span>
@@ -845,6 +878,7 @@ export function AssetLibrary() {
   const [sort, setSort] = useState<Sort>("newest");
   const [project, setProject] = useState<string | null>(null);
   const [format, setFormat] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(null);
   const [assetId, setAssetId] = useState(lib.assets[0]?.id ?? "");
   /** id of the asset open in the full-screen viewer */
   const [viewing, setViewing] = useState<string | null>(null);
@@ -867,10 +901,24 @@ export function AssetLibrary() {
       ].sort(),
     [lib.assets, filter],
   );
-  // a format left over from another kind would silently empty the grid
+  const models = useMemo(
+    () =>
+      [
+        ...new Set(
+          lib.assets
+            .filter((a) => filter === "all" || a.kind === filter)
+            .flatMap((a) => (a.model ? [a.model] : [])),
+        ),
+      ].sort(),
+    [lib.assets, filter],
+  );
+  // a format/model left over from another kind would silently empty the grid
   useEffect(() => {
     if (format && !formats.includes(format)) setFormat(null);
   }, [format, formats]);
+  useEffect(() => {
+    if (model && !models.includes(model)) setModel(null);
+  }, [model, models]);
 
   const { shown, smartCounts } = useMemo(() => {
     const inSmart = (a: LibraryAsset, s: Smart) =>
@@ -885,9 +933,11 @@ export function AssetLibrary() {
           (!smart || inSmart(a, smart)) &&
           (!project || a.project === project) &&
           (!format || a.ext === format) &&
+          (!model || a.model === model) &&
           (!q ||
             a.name.toLowerCase().includes(q) ||
             (a.projectName ?? "").toLowerCase().includes(q) ||
+            (a.model ?? "").toLowerCase().includes(q) ||
             (a.ext ?? "") === q ||
             kindLabels[a.kind].toLowerCase().includes(q) ||
             (a.prompt ?? "").toLowerCase().includes(q)),
@@ -897,7 +947,7 @@ export function AssetLibrary() {
       SMART.map((s) => [s.id, lib.assets.filter((a) => inSmart(a, s.id)).length]),
     ) as Record<Smart, number>;
     return { shown, smartCounts };
-  }, [lib.assets, filter, smart, project, format, query, sort, likes]);
+  }, [lib.assets, filter, smart, project, format, model, query, sort, likes]);
 
   // the viewer pages through what the grid shows; fall back to the whole
   // library if the opened asset isn't in the current view (inspector open)
@@ -936,6 +986,9 @@ export function AssetLibrary() {
         formats={formats}
         format={format}
         setFormat={setFormat}
+        models={models}
+        model={model}
+        setModel={setModel}
         shown={shown}
         assetId={asset?.id ?? ""}
         onSelect={setAssetId}

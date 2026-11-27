@@ -7,7 +7,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { assetMetaSchema, type AssetMeta, type LibraryAsset, type LibraryKind, type Project } from "@aurea/shared";
+import { assetMetaSchema, type AssetMeta, type Job, type LibraryAsset, type LibraryKind, type Project } from "@aurea/shared";
 import { ASSET_KINDS, EXT_KIND, type ProjectStore } from "./projects.js";
 
 const isKind = (dir: string): dir is LibraryKind =>
@@ -144,6 +144,37 @@ function walk(
       ...(meta ? { meta } : {}),
     });
   }
+}
+
+/** Fill in "which model, from what brief" for files whose sidecar predates
+ * image/video provenance, from the job history where the job that made them
+ * is still kept (history is capped, so only recent files gain it). The
+ * sidecar always wins; this never writes to disk. */
+export function withJobProvenance(assets: LibraryAsset[], jobs: Job[], dataRoot: string): LibraryAsset[] {
+  const byOutput = new Map<string, Job>();
+  for (const job of jobs) {
+    if (job.status !== "completed" || !job.output) continue;
+    const rel = path.isAbsolute(job.output)
+      ? path.relative(dataRoot, job.output).split(path.sep).join("/")
+      : job.output.split(path.sep).join("/");
+    byOutput.set(rel, job);
+  }
+  if (!byOutput.size) return assets;
+  return assets.map((a) => {
+    if (a.meta?.engine && a.meta.prompt) return a;
+    const p = byOutput.get(a.relPath)?.payload;
+    if (!p || (p.type !== "image" && p.type !== "video")) return a;
+    const engine = p.type === "image" ? p.model : p.engine;
+    return {
+      ...a,
+      meta: {
+        engine,
+        prompt: p.prompt.slice(0, 4000),
+        ...(p.seed !== undefined ? { seed: p.seed } : {}),
+        ...a.meta,
+      },
+    };
+  });
 }
 
 /* ---------- transcode ---------- */

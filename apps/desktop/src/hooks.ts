@@ -1604,8 +1604,14 @@ const waveSeed = (id: string) => {
   return (Math.abs(h) % 900) + 100;
 };
 
-function toScreenAsset(a: CoreAsset, media: ((route: string) => string) | null): LibraryAsset {
+function toScreenAsset(
+  a: CoreAsset,
+  media: ((route: string) => string) | null,
+  modelLabels: Map<string, string>,
+): LibraryAsset {
   const audio = a.kind === "audio" || a.kind === "music" || a.kind === "sfx";
+  const engine = a.meta?.engine;
+  const model = engine ? (modelLabels.get(engine) ?? engine) : undefined;
   return {
     id: a.id,
     kind: a.kind,
@@ -1617,6 +1623,8 @@ function toScreenAsset(a: CoreAsset, media: ((route: string) => string) | null):
     waveSeed: audio ? waveSeed(a.id) : undefined,
     info: [
       ["Type", KIND_LABEL[a.kind]],
+      ...(model ? [["Model", model] as [string, string]] : []),
+      ...(a.meta?.seed !== undefined ? [["Seed", String(a.meta.seed)] as [string, string]] : []),
       ["Project", a.projectName],
       ["Created", new Date(a.createdAt).toLocaleString("en-US", {
         month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
@@ -1632,7 +1640,30 @@ function toScreenAsset(a: CoreAsset, media: ((route: string) => string) | null):
     projectName: a.projectName,
     ext: a.ext,
     prompt: a.meta?.prompt,
+    model,
   };
+}
+
+/** engine/model id → the name the labs show for it ("krea2" → "Krea 2 ·
+ * local"), gathered from every lab catalog; ids no catalog knows show raw */
+function useModelLabels(): Map<string, string> {
+  const opts = { staleTime: 5 * 60_000 };
+  const image = trpc.labs.image.catalog.useQuery(undefined, opts).data;
+  const video = trpc.labs.video.catalog.useQuery(undefined, opts).data;
+  const sfx = trpc.labs.sfx.catalog.useQuery(undefined, opts).data;
+  const text = trpc.labs.text.catalog.useQuery(undefined, opts).data;
+  const model3d = trpc.labs.model3d.catalog.useQuery(undefined, opts).data;
+  return useMemo(() => {
+    const m = new Map<string, string>();
+    const add = (list?: readonly { id: string; label: string }[]) =>
+      list?.forEach((e) => m.set(e.id, e.label));
+    add(image?.models);
+    add(video?.engines);
+    add(sfx?.engines);
+    add(text?.models);
+    add(model3d?.engines);
+    return m;
+  }, [image, video, sfx, text, model3d]);
 }
 
 /** LIVE — real files scanned from every project's assets tree, with /media
@@ -1644,10 +1675,11 @@ export function useAssetLibrary() {
   const projectCount = trpc.projects.list.useQuery(undefined, { placeholderData: projects }).data
     ?.length;
   const disk = trpc.settings.storage.useQuery(undefined, { refetchInterval: 60_000 }).data;
+  const modelLabels = useModelLabels();
 
   return useMemo(() => {
     if (!query.data) return assetLibrary;
-    const live = query.data.assets.map((a) => toScreenAsset(a, media));
+    const live = query.data.assets.map((a) => toScreenAsset(a, media, modelLabels));
     const count = (k: LibraryKind) => live.filter((a) => a.kind === k).length;
     const usedGb =
       disk?.totalGb != null && disk.freeGb != null ? disk.totalGb - disk.freeGb : null;
@@ -1671,7 +1703,7 @@ export function useAssetLibrary() {
       total: live.length,
       assets: live,
     };
-  }, [query.data, media, projectCount, disk]);
+  }, [query.data, media, projectCount, disk, modelLabels]);
 }
 
 const INBOX_SOURCE_LABEL: Record<string, string> = {

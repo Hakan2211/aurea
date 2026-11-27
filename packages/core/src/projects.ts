@@ -77,13 +77,21 @@ function assetMetaFor(job: Job): AssetMeta | null {
   switch (p.type) {
     case "imageUpscale":
       return { origin: p.type, source: p.source };
-    case "image":
+    case "image": {
+      // which model drew it, from what brief — the library shows both. No
+      // `origin` on an ordinary still: the Image lab's roll filters on it.
+      const made: AssetMeta = {
+        engine: p.model,
+        prompt: p.prompt.slice(0, 4000),
+        ...(p.seed !== undefined ? { seed: p.seed } : {}),
+      };
       // A cover is a byproduct of a music run, and a 3D concept plate is
       // scaffolding for a mesh — neither is a still you set out to make, so
       // the Image lab's roll filters on this origin and they don't turn up
       // among your work. Both stay normal files in Assets.
-      if (p.cover) return { origin: "musicCover", source: p.cover };
-      return p.model3d ? { origin: "model3dConcept" } : null;
+      if (p.cover) return { origin: "musicCover", source: p.cover, engine: p.model };
+      return p.model3d ? { origin: "model3dConcept", ...made } : made;
+    }
     case "music":
       return {
         origin: p.type,
@@ -125,9 +133,15 @@ function assetMetaFor(job: Job): AssetMeta | null {
       // the spoken line, kept with the file — the timeline prints it on the clip
       return { origin: p.type, text: p.text, voice: p.voice };
     case "video":
-      // a looping take says so in its sidecar: its last frame is its first,
-      // so an export can drop the seam frame (the adapter adds the engine)
-      return p.loop ? { loop: true } : null;
+      // engine + brief for the library (an adapter that knows better, e.g.
+      // MiniMax naming its tier, overrides `engine`); a looping take says so:
+      // its last frame is its first, so an export can drop the seam frame
+      return {
+        engine: p.engine,
+        prompt: p.prompt.slice(0, 4000),
+        ...(p.seed !== undefined ? { seed: p.seed } : {}),
+        ...(p.loop ? { loop: true } : {}),
+      };
     default:
       return null;
   }
