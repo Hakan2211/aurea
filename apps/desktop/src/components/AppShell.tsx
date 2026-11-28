@@ -20,6 +20,7 @@ import { TopBar } from "@/components/TopBar";
 import { CommandPalette } from "@/components/CommandPalette";
 import { DirectorPanel, DirectorProvider, useDirector } from "@/components/DirectorPanel";
 import { lastTabKey } from "@/components/AreaLayout";
+import { ScreenErrorBoundary } from "@/components/ScreenErrorBoundary";
 
 const COLLAPSED_KEY = "aurea:sidebar-collapsed";
 const BLURBS_KEY = "aurea:sidebar-blurbs";
@@ -203,6 +204,7 @@ function Sidebar() {
 }
 
 function Shell() {
+  const location = useLocation();
   const director = useDirector();
   const [palette, setPalette] = useState(false);
 
@@ -228,7 +230,9 @@ function Shell() {
       <div className="grain flex min-h-0 flex-1">
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-hidden">
-          <Outlet />
+          <ScreenErrorBoundary key={location.pathname}>
+            <Outlet />
+          </ScreenErrorBoundary>
         </main>
         <DirectorPanel />
       </div>

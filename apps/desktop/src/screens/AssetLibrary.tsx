@@ -466,8 +466,28 @@ function GridPanel({
   const slice = shown.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
 
   // a different set starts again from page 1
-  useEffect(() => setPage(0), [filter, query, sort, project, format, model]);
-  useEffect(() => scroller.current?.scrollTo({ top: 0 }), [current]);
+  useEffect(() => {
+    setPage(0);
+  }, [filter, query, sort, project, format, model]);
+  // braces matter: Chromium's scrollTo now returns a Promise, and an effect
+  // that returns one hands React a "cleanup" it then calls — and crashes on
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [current]);
+
+  // Alt+←/→ pages (plain arrows belong to the viewer and to text fields)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      setPage((p) => {
+        const at = Math.min(p, pages - 1);
+        return e.key === "ArrowLeft" ? Math.max(0, at - 1) : Math.min(pages - 1, at + 1);
+      });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pages]);
 
   // Ctrl/Cmd+F jumps to search (Ctrl K stays the app-wide command palette)
   useEffect(() => {
@@ -602,6 +622,31 @@ function GridPanel({
           </DropdownMenu>
 
           <div className="ml-auto flex items-center gap-1.5">
+            {/* the page control lives up here too: the footer is the first
+                thing lost when the window runs past the screen's bottom edge */}
+            {pages > 1 && (
+              <div className="flex items-center rounded-lg border border-cream/10">
+                <button
+                  disabled={current === 0}
+                  onClick={() => setPage(current - 1)}
+                  title="Previous page (Alt ←)"
+                  className="flex h-8 w-7 items-center justify-center text-fog transition hover:text-cream disabled:opacity-30"
+                >
+                  <ChevronLeft size={13} />
+                </button>
+                <span className="px-1 text-xs tabular-nums text-cream/80">
+                  {current + 1} / {pages}
+                </span>
+                <button
+                  disabled={current >= pages - 1}
+                  onClick={() => setPage(current + 1)}
+                  title="Next page (Alt →)"
+                  className="flex h-8 w-7 items-center justify-center text-fog transition hover:text-cream disabled:opacity-30"
+                >
+                  <ChevronRight size={13} />
+                </button>
+              </div>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger className={toolBtn}>
                 {SORTS.find((s) => s.id === sort)?.label} <ChevronDown size={11} className="text-fog" />
@@ -671,6 +716,14 @@ function GridPanel({
               <AssetRow key={a.id} {...item(a)} />
             ))}
           </div>
+        )}
+        {current < pages - 1 && (
+          <button
+            onClick={() => setPage(current + 1)}
+            className="mx-auto mt-4 flex items-center gap-1.5 rounded-lg border border-cream/10 px-4 py-2 text-xs text-cream/80 transition hover:border-gold/40 hover:text-gold"
+          >
+            Next page · {current + 2} of {pages} <ChevronRight size={12} />
+          </button>
         )}
         {shown.length === 0 && (
           <p className="py-16 text-center text-sm text-fog">
