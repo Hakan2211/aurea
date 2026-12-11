@@ -47,6 +47,7 @@ import { H3_IMAGE_MAX_REFS, IDEOGRAM_MAX_REFS } from "./adapters/comfy-image.js"
 import { RVC_CONVERT_ESTIMATE, RVC_TRAIN_ESTIMATE, rvcModelPath } from "./adapters/replicate-rvc.js";
 import { MUSIC3_MAX_DURATION, music3Paths } from "./adapters/minimax-music.js";
 import { HUNYUAN3D_DEFAULTS, hunyuan3dPaths } from "./adapters/hunyuan3d.js";
+import { HI3D_DEFAULTS, HI3D_LICENSE, hi3dPaths } from "./adapters/hi3d.js";
 import { llmProfile } from "./llm/server.js";
 import { HUMANIZER_MODEL_ID, TEXT_PRESETS, textPreset } from "./llm/presets.js";
 import { IDOL_DEFAULTS } from "./comfy/idol-graph.js";
@@ -827,6 +828,28 @@ export class Labs {
               : true,
         },
       ] satisfies LabEngine[],
+      /* Hi3D is a second stage, not a third engine in the picker: it needs a
+       * finished mesh and the still it came from, so the lab offers it on a
+       * selected model rather than in the composer. */
+      refine: (() => {
+        const hi3d = hi3dPaths(this.settings);
+        const ok = !!(hi3d.python && hi3d.dir);
+        return {
+          id: "hi3d-1.0" as const,
+          label: "Hi3D 1.0 · local",
+          available: ok,
+          note: ok
+            ? "refines a mesh's geometry from its still · untextured"
+            : "no Hi3D install at D:/hi3d — set engines.hi3dDir",
+          defaults: HI3D_DEFAULTS,
+          resolutions: [
+            { value: 512, label: "512", note: "one pass · quickest" },
+            { value: 1024, label: "1024", note: "two passes · the default" },
+            { value: 1536, label: "1536", note: "three passes · CPU offload on 24 GB, slow" },
+          ],
+          license: HI3D_LICENSE,
+        };
+      })(),
       defaults: HUNYUAN3D_DEFAULTS,
       idolDefaults: { numGaussians: IDOL_DEFAULTS.numGaussians },
       /* Octree resolution is the one knob worth putting in front of someone:
@@ -1411,8 +1434,13 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
         ...base,
         title: payload.name ?? stem.replace(/\.[^.]+$/, ""),
         kind: "model3d",
-        engine: payload.engine === "idol" ? "Idol" : "Hunyuan3D-2.1",
-        detail: payload.engine === "idol" ? [
+        engine: payload.engine === "idol" ? "Idol" : payload.engine === "hi3d-1.0" ? "Hi3D 1.0" : "Hunyuan3D-2.1",
+        detail: payload.engine === "hi3d-1.0" ? [
+          "geometry refine",
+          `${payload.resolution ?? HI3D_DEFAULTS.resolution}`,
+          payload.maxFaces ? `≤${payload.maxFaces} faces` : "",
+          payload.seed !== undefined ? `seed ${payload.seed}` : "",
+        ].filter(Boolean).join(" · ") : payload.engine === "idol" ? [
           "Gaussian splat + mesh",
           `${payload.numGaussians ?? IDOL_DEFAULTS.numGaussians} gaussians`,
           payload.removeBackground === false ? "keeps alpha" : "",

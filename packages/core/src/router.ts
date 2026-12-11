@@ -454,6 +454,9 @@ export const appRouter = router({
        * in, a frame you liked — into a mesh */
       generate: procedure.input(model3dGenerateSchema).mutation(({ ctx, input }) => {
         const { project, ...payload } = input;
+        // Hi3D refines a mesh rather than lifting a still: no coarse, no job
+        if (payload.engine === "hi3d-1.0" && !payload.coarse)
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Hi3D needs a coarse mesh to refine (coarse)" });
         return generate(ctx, { type: "model3d", ...payload }, project);
       }),
       /** The prompt path. This enqueues the IMAGE job, not the mesh job: the
@@ -463,6 +466,8 @@ export const appRouter = router({
        * therefore an image job — the lab follows it to the model. */
       fromPrompt: procedure.input(model3dFromPromptSchema).mutation(({ ctx, input }) => {
         const { project, subject, model, ...options } = input;
+        if (options.engine === "hi3d-1.0")
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Hi3D refines an existing mesh; make one with Hunyuan3D or Idol first" });
         const catalog = ctx.labs.model3dCatalog();
         return generate(
           ctx,

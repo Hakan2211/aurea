@@ -36,6 +36,7 @@ import { DramaboxAdapter } from "./adapters/dramabox.js";
 import { MusicAdapter } from "./adapters/music.js";
 import { MinimaxMusicAdapter, MUSIC3_ENGINE_ID, music3Paths } from "./adapters/minimax-music.js";
 import { Hunyuan3dAdapter } from "./adapters/hunyuan3d.js";
+import { Hi3dAdapter } from "./adapters/hi3d.js";
 import { IdolAdapter } from "./adapters/idol.js";
 import { LlmTextAdapter } from "./adapters/llm-text.js";
 import { LLM_ENGINE_ID, LlmServer } from "./llm/server.js";
@@ -120,6 +121,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       new MusicAdapter(settings, runtime, models),
       new MinimaxMusicAdapter(music3, comfy),
       new Hunyuan3dAdapter(settings, comfy),
+      new Hi3dAdapter(settings, comfy),
       new IdolAdapter(settings, comfy, models),
       new LlmTextAdapter(llm),
       new FalSfxAdapter(settings),

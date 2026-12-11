@@ -58,6 +58,8 @@ export function detectEnginePaths(): Pick<
   | "music3ModelDir"
   | "hunyuan3dDir"
   | "hunyuan3dPython"
+  | "hi3dDir"
+  | "hi3dPython"
 > {
   const first = (candidates: string[], probe: (c: string) => string = (c) => c) =>
     candidates.find((c) => fs.existsSync(probe(c))) ?? null;
@@ -80,6 +82,8 @@ export function detectEnginePaths(): Pick<
     ),
     hunyuan3dDir: first(["D:/hunyuan3d"], (c) => path.join(c, "generate.py")),
     hunyuan3dPython: first(["D:/hunyuan3d/.venv/Scripts/python.exe"]),
+    hi3dDir: first(["D:/hi3d"], (c) => path.join(c, "model", "model_index.json")),
+    hi3dPython: first(["D:/hi3d/.venv/Scripts/python.exe"]),
   };
 }
 

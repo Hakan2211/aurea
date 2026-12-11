@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useDraft } from "@/useDraft";
-import { Box, Download, Grid3x3, Image as ImageIcon, RotateCw, Sparkles, Trash2, X } from "lucide-react";
+import { Box, Download, Gem, Grid3x3, Image as ImageIcon, RotateCw, Sparkles, Trash2, X } from "lucide-react";
 import { useModel3dLab, type Model3dItem } from "@/hooks";
 import { GlbViewer } from "@/components/GlbViewer";
 import {
@@ -65,6 +65,7 @@ export function Model3dLab() {
   const engine = lab.engines.find((e) => e.id === engineId) ?? lab.engines[0];
   const idol = engine?.id === "idol";
   const [removeBg, setRemoveBg] = useDraft("model3d:removeBg", true);
+  const [refineRes, setRefineRes] = useDraft<number>("model3d:refineRes", 1024);
   const selected: Model3dItem | undefined = useMemo(
     () => lab.items.find((i) => i.id === selectedId) ?? lab.items.find((i) => i.url),
     [lab.items, selectedId],
@@ -162,7 +163,9 @@ export function Model3dLab() {
                         : "",
                       selected.engine === "idol"
                         ? "Idol mesh from a Gaussian splat"
-                        : selected.textured
+                        : selected.engine === "hi3d-1.0"
+                          ? `Hi3D refine${selected.resolution ? ` · ${selected.resolution}` : ""} · untextured`
+                          : selected.textured
                           ? "PBR textured"
                           : "untextured",
                       fmtBytes(selected.sizeBytes),
@@ -216,6 +219,38 @@ export function Model3dLab() {
                     <p className="text-xs uppercase tracking-wide text-fog">Lifted from</p>
                     <p className="truncate text-xs text-cream">the concept still</p>
                   </div>
+                  {/* Hi3D: re-sample this mesh's geometry against the same
+                   * still. Lives here because it needs both halves on screen:
+                   * the mesh to refine and the still to condition on. */}
+                  {lab.refine && selected.source && selected.relPath && (
+                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                      <ChoiceChips
+                        value={refineRes}
+                        onChange={setRefineRes}
+                        options={lab.refine.resolutions.map((r) => ({ value: r.value, label: r.label, title: r.note }))}
+                      />
+                      <GhostButton
+                        disabled={!lab.refine.available || lab.sending}
+                        title={`${lab.refine.label} · ${lab.refine.note}
+${lab.refine.license}`}
+                        onClick={() =>
+                          selected.relPath &&
+                          selected.source &&
+                          lab.fromImage({
+                            engine: "hi3d-1.0",
+                            source: selected.source,
+                            coarse: selected.relPath,
+                            resolution: refineRes as 512 | 1024 | 1536,
+                            textured: false,
+                            name: `${selected.name} · Hi3D ${refineRes}`.slice(0, 120),
+                          })
+                        }
+                        className="text-gold"
+                      >
+                        <Gem className="size-4" /> Refine with Hi3D
+                      </GhostButton>
+                    </div>
+                  )}
                 </div>
               )}
             </>

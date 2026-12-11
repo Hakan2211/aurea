@@ -1431,11 +1431,16 @@ export interface Model3dItem {
   relPath: string | null;
   /** the concept still it was lifted from, when that image is still around */
   sourceUrl: string | null;
+  /** dataRoot-relative still it was lifted from: what a Hi3D refine is
+   * conditioned on, so refining needs it to still be in the library */
+  source?: string | null;
   faces?: number;
   textured?: boolean;
   sizeBytes?: number;
   createdAt: string;
   license?: string;
+  /** Hi3D: the grid this mesh was refined to */
+  resolution?: number;
   /** which engine made it ("idol" = Gaussian splat + its mesh) */
   engine?: string;
   /** Idol: the .ply splat that sits next to the mesh — a download, since
@@ -1482,8 +1487,10 @@ export function useModel3dLab() {
         const src = a.meta?.source && byRelPath.get(a.meta.source);
         return src && media ? media(src.url) : null;
       })(),
+      source: a.meta?.source && byRelPath.has(a.meta.source) ? a.meta.source : null,
       faces: a.meta?.faces,
       textured: a.meta?.textured,
+      resolution: a.meta?.resolution,
       sizeBytes: a.sizeBytes,
       createdAt: a.createdAt,
       license: a.meta?.license,
@@ -1530,6 +1537,7 @@ export function useModel3dLab() {
       textureSizes: catalog?.textureSizes ?? [512, 1024, 2048],
       conceptModels: catalog?.conceptModels ?? [],
       license: catalog?.license ?? "",
+      refine: catalog?.refine ?? null,
       items,
       stills: stills.map((a) => ({
         relPath: a.relPath,

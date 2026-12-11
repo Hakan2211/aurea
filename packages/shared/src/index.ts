@@ -86,7 +86,7 @@ export const videofastPayloadSchema = z.object({
  * out because two payloads carry the same set: the model3d job itself, and
  * the image job that draws a concept still *for* one (the 3D lab's prompt
  * mode is a two-stage chain and the settings have to survive the hand-off). */
-export const MODEL3D_ENGINES = ["hunyuan3d-2.1", "idol"] as const;
+export const MODEL3D_ENGINES = ["hunyuan3d-2.1", "idol", "hi3d-1.0"] as const;
 export type Model3dEngine = (typeof MODEL3D_ENGINES)[number];
 
 export const model3dOptionsSchema = z.object({
@@ -114,6 +114,12 @@ export const model3dOptionsSchema = z.object({
   /** Idol: cut the backdrop with BiRefNet first (off when the still already
    * has alpha). Hunyuan3D always strips it itself. */
   removeBackground: z.boolean().optional(),
+  /** Hi3D: dataRoot-relative coarse mesh (.glb/.obj/.ply) to refine. Hi3D
+   * does not lift a still on its own: it re-samples the geometry of a mesh
+   * another engine made, conditioned on the still that mesh came from. */
+  coarse: z.string().min(1).optional(),
+  /** Hi3D: target grid. 512 = one pass, 1024 = two, 1536 = three. */
+  resolution: z.union([z.literal(512), z.literal(1024), z.literal(1536)]).optional(),
 });
 export type Model3dOptions = z.infer<typeof model3dOptionsSchema>;
 
@@ -787,7 +793,9 @@ export const model3dPayloadSchema = model3dOptionsSchema.extend({
   type: z.literal("model3d"),
   /** "hunyuan3d-2.1" = textured mesh (GLB) from the Hunyuan3D checkout;
    * "idol" = Comfy-Org's TripoSplat fine-tune in the managed ComfyUI — a 3D
-   * Gaussian splat (.ply) plus a mesh conversion (.glb) and an orbit preview */
+   * Gaussian splat (.ply) plus a mesh conversion (.glb) and an orbit preview;
+   * "hi3d-1.0" = Hi3D geometry refinement of `coarse`, conditioned on
+   * `source` — an untextured high-resolution mesh (GLB) */
   engine: z.enum(MODEL3D_ENGINES).default("hunyuan3d-2.1"),
   /** dataRoot-relative concept still. A clean subject on a plain background
    * is what the model expects; anything else and the background is silently
@@ -1293,6 +1301,12 @@ export const settingsSchema = z.object({
       hunyuan3dDir: z.string().nullable().default(null),
       /** python.exe of that checkout's venv; null = <hunyuan3dDir>/.venv */
       hunyuan3dPython: z.string().nullable().default(null),
+      /** Hi3D v1.0 install: holds repo/ (the sparc3d checkout), model/ (the
+       * hi3d-official/Hi3Dv1.0 snapshot) and the dinov2-large and
+       * clip-vit-large-patch14 encoders; null = probe D:\hi3d at use time */
+      hi3dDir: z.string().nullable().default(null),
+      /** python.exe of the Hi3D venv; null = <hi3dDir>/.venv */
+      hi3dPython: z.string().nullable().default(null),
       /** python.exe of the MOSS-SoundEffect v2 venv (moss_soundeffect_v2
        * installed into it); null = probe the videoproduction\moss-sfx convention */
       mossSfxPython: z.string().nullable().default(null),
@@ -1557,6 +1571,10 @@ export const assetMetaSchema = z.object({
    * before opening it */
   faces: z.number().optional(),
   textured: z.boolean().optional(),
+  /** 3D, Hi3D: the dataRoot-relative mesh this one refined, and the grid it
+   * was refined to (512 / 1024 / 1536) */
+  coarse: z.string().optional(),
+  resolution: z.number().optional(),
   /** 3D: the licence the generating model imposes on the OUTPUT. Hunyuan3D
    * 2.1 requires attribution and is not licensed in the EU/UK/KR, so the
    * obligation has to travel with the file rather than live in a doc. */
