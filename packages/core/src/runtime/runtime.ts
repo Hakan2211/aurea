@@ -114,11 +114,14 @@ export const PYTHON_PIN = {
  * in core 0.32.0 — LTX 2.3, H3 and the custom packs all ride along.
  *
  * Bumped v0.32.0 → v0.45.0 on 2026-11-11 for MiniMax-H3-Image (t2i + edit,
- * PR #17655: MiniMaxH3ImageConditioning, image VAE, PDD head-grid sampling). */
+ * PR #17655: MiniMaxH3ImageConditioning, image VAE, PDD head-grid sampling).
+ *
+ * Bumped v0.45.0 → v0.48.0 on 2026-12-11 for Ideogram 4.6 (PR #18322:
+ * Ideogram46MagicPrompt, Ideogram46Snapback, the scheduler's alpha). */
 export const COMFY_PIN = {
-  tag: "v0.45.0",
+  tag: "v0.48.0",
   /** GitHub tag archive (no published sha — verified structurally instead) */
-  url: "https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/v0.45.0.zip",
+  url: "https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/v0.48.0.zip",
 };
 
 /**

@@ -2,6 +2,7 @@
  * real settings, model store and managed ComfyUI; everything runs on the GPU.
  * usage: npx tsx scripts/test-new-models-live.mts idol <dataRoot-rel image>
  *        npx tsx scripts/test-new-models-live.mts kromoss "<prompt>"
+ *        npx tsx scripts/test-new-models-live.mts ideogram "<prompt>" [aspect] [ref…]
  *        npx tsx scripts/test-new-models-live.mts llm <model-id> <preset> "<prompt>" */
 import fs from "node:fs";
 import path from "node:path";
@@ -52,6 +53,24 @@ try {
       payload: imagePayloadSchema.parse({ type: "image", model: "kromoss", prompt: args[0], aspect: "1:1", count: 1, seed: 7 }),
     } as Job;
     await drive("kromoss", new ComfyImageAdapter(settings, comfy, runtime, models).start(job, report("kromoss")));
+  } else if (what === "ideogram") {
+    // ideogram "<prompt>" [aspect] [dataRoot-rel ref…] — refs make it an
+    // edit on Auto size (Picture 1's own shape)
+    const [prompt, aspect = "3:2", ...refs] = args;
+    const job = {
+      id: `live-ideogram-${Date.now()}`,
+      payload: imagePayloadSchema.parse({
+        type: "image",
+        model: "ideogram-4.6",
+        prompt,
+        aspect,
+        count: 1,
+        seed: 42,
+        refs,
+        ...(refs.length ? { sizeMode: "auto" } : {}),
+      }),
+    } as Job;
+    await drive("ideogram", new ComfyImageAdapter(settings, comfy, runtime, models).start(job, report("ideogram")));
   } else if (what === "llm") {
     const [model, preset, prompt] = args;
     const llm = new LlmServer(runtime, models, comfy, () => path.join(settings.get().storage.dataRoot, "runtime", "logs"));

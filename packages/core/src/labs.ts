@@ -43,7 +43,7 @@ import {
   GPT_IMAGE_2_MAX_REFS,
   isFalImageModel,
 } from "./adapters/fal-image.js";
-import { H3_IMAGE_MAX_REFS } from "./adapters/comfy-image.js";
+import { H3_IMAGE_MAX_REFS, IDEOGRAM_MAX_REFS } from "./adapters/comfy-image.js";
 import { RVC_CONVERT_ESTIMATE, RVC_TRAIN_ESTIMATE, rvcModelPath } from "./adapters/replicate-rvc.js";
 import { MUSIC3_MAX_DURATION, music3Paths } from "./adapters/minimax-music.js";
 import { HUNYUAN3D_DEFAULTS, hunyuan3dPaths } from "./adapters/hunyuan3d.js";
@@ -283,6 +283,15 @@ export class Labs {
           // ComfyUI 0.45 — nothing beyond the weights to install
           available: managed ? this.runtime.componentReady("comfy") && installed("kromoss") : true,
         },
+        {
+          id: "ideogram-4.6",
+          label: "Ideogram 4.6 · local",
+          note: "posters & lettering, text-to-image and edits · 12 steps",
+          // one checkpoint: no refs is text-to-image, refs is an edit
+          role: "both",
+          // its nodes are core from ComfyUI 0.48 (the runtime pin)
+          available: managed ? this.runtime.componentReady("comfy") && installed("ideogram-4.6") : true,
+        },
         // GPT Image 2.6 on fal — Sunburst first: it is the recommended pick
         // for lettering and layout. Each is on both tabs: a prompt-only run
         // goes to …/text-to-image, a referenced one to …/edit.
@@ -337,6 +346,7 @@ export class Labs {
       refsMaxByModel: {
         "qwen-edit": 3,
         "h3-image": H3_IMAGE_MAX_REFS,
+        "ideogram-4.6": IDEOGRAM_MAX_REFS,
         [GPT_IMAGE_26_SUNBURST]: FAL_IMAGE_MODELS[GPT_IMAGE_26_SUNBURST].refsMax,
         [GPT_IMAGE_26_FLARE]: FAL_IMAGE_MODELS[GPT_IMAGE_26_FLARE].refsMax,
         [GPT_IMAGE_2_LEGACY]: GPT_IMAGE_2_MAX_REFS,
@@ -347,6 +357,8 @@ export class Labs {
         "qwen-edit": "Renders on your GPU — $0.00 · 3 references max",
         "h3-image":
           `Renders on your GPU — $0.00 · up to ${H3_IMAGE_MAX_REFS} references, called <Picture 1>, <Picture 2>… in the prompt · edits want a detailed prompt (try Enhance) · ~20-50 s a picture, ~1 min the first time`,
+        "ideogram-4.6":
+          `Renders on your GPU — $0.00 · quote the exact words and say where they sit, give hex colours · a magic prompt rewrites your prompt into Ideogram's JSON caption (paste a JSON caption to skip it) · up to ${IDEOGRAM_MAX_REFS} references, Picture 1 is the one edited · ~30-60 s a picture, longer the first time`,
         [GPT_IMAGE_26_SUNBURST]: providers.falApiKey
           ? `Cloud render on your fal.ai account — fine typography and layout, the pick for lettering · token-billed, ≈ $0.01/image at low quality up to ≈ $0.25 at max`
           : "Add your fal.ai API key in Settings → AI Providers to enable",
@@ -359,7 +371,7 @@ export class Labs {
       } as Record<string, string>,
       /** decks stay local: a 40-prompt run on a paid model is a $9 button, and
        * the deck adapter path is t2i-on-Comfy only */
-      deckModels: ["z-image", "krea2", "h3-image"],
+      deckModels: ["z-image", "krea2", "h3-image", "ideogram-4.6"],
       countMax: 4,
       /** cloud knobs; absent for the local graphs, which use steps/cfg.
        * `qualities` is the union (every tier any cloud model takes);
@@ -371,7 +383,7 @@ export class Labs {
       ) as Record<string, string[]>,
       outputFormats: ["png", "jpeg", "webp"],
       /** models that can infer the output size from their references */
-      autoSizeModels: [GPT_IMAGE_26_SUNBURST, GPT_IMAGE_26_FLARE, GPT_IMAGE_2_LEGACY, "h3-image"],
+      autoSizeModels: [GPT_IMAGE_26_SUNBURST, GPT_IMAGE_26_FLARE, GPT_IMAGE_2_LEGACY, "h3-image", "ideogram-4.6"],
       /** models that accept an inpainting mask alongside the references
        * (all three fal edit endpoints declare mask_url) */
       maskModels: Object.keys(FAL_IMAGE_MODELS).filter((id) => FAL_IMAGE_MODELS[id].mask),
@@ -388,6 +400,8 @@ export class Labs {
           [GPT_IMAGE_2_LEGACY]: FAL_SIZE_RULES.maxEdge,
           // tuned for ~4 MP; 4096 on the long edge is the most this card takes
           "h3-image": 4096,
+          // "any multiple-of-16 resolution up to 4K, at most 4096x4096"
+          "ideogram-4.6": 4096,
         } as Record<string, number>,
         stepsMax: 50,
         cfgMax: 15,
@@ -397,6 +411,8 @@ export class Labs {
           krea2: { steps: 8, cfg: 1.0 },
           "qwen-edit": { steps: 20, cfg: 4.0 },
           "h3-image": { steps: 6, cfg: 1.0 },
+          // no CFG at all (BasicGuider): cfg is ignored
+          "ideogram-4.6": { steps: 12, cfg: 1.0 },
         } as Record<string, { steps: number; cfg: number }>,
       },
     };
@@ -1202,6 +1218,12 @@ const title = (text: string, max = 44) => {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean || "Untitled";
 };
 
+/** engine names for the local image models the chains above don't name */
+const LOCAL_IMAGE_ENGINE: Record<string, string> = {
+  kromoss: "Kromoss",
+  "ideogram-4.6": "Ideogram 4.6",
+};
+
 /** lab generate input → the job the engine runs; catalogs name the engines */
 export function labEnqueue(payload: JobPayload, project: string): EnqueueJobResolved {
   const base = { priority: "interactive" as const, project: `/${project}`, payload };
@@ -1221,11 +1243,13 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
                 ? "MiniMax-H3-Image"
                 : cloud
                 ? `${FAL_IMAGE_MODELS[payload.model].label} · fal.ai`
-                : "Krea 2",
+                : LOCAL_IMAGE_ENGINE[payload.model] ?? "Krea 2",
         detail: [
           // an auto-sized cloud edit has no aspect of its own — it inherits
           // the references', so claiming one on the card would be a lie
-          (cloud || payload.model === "h3-image") && payload.refs.length && payload.sizeMode === "auto"
+          (cloud || payload.model === "h3-image" || payload.model === "ideogram-4.6") &&
+          payload.refs.length &&
+          payload.sizeMode === "auto"
             ? "auto size"
             : payload.aspect,
           `${payload.count} image${payload.count === 1 ? "" : "s"}`,
@@ -1258,7 +1282,7 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
             ? "z-image-turbo"
             : payload.model === "h3-image"
               ? "MiniMax-H3-Image"
-              : "Krea 2",
+              : LOCAL_IMAGE_ENGINE[payload.model] ?? "Krea 2",
         detail: `deck · ${payload.prompts.length} image${payload.prompts.length === 1 ? "" : "s"} · ${payload.aspect}${payload.preset ? ` · ${payload.preset}` : ""}`,
       };
     case "imageUpscale": {

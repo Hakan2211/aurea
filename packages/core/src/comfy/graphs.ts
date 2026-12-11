@@ -331,3 +331,165 @@ export function h3ImageGraph(
   };
   return graph;
 }
+
+/** Ideogram 4.6 loader names: the DiT, the Qwen3-VL-8B encoder (CLIPLoader
+ * type "ideogram4"), the magic prompt LoRA (text encoder only) and Flux.2's
+ * VAE. */
+export interface Ideogram46Names {
+  unet: string;
+  clip: string;
+  magicLora: string;
+  vae: string;
+}
+
+/** The Ideogram 4.6 schedule (Ideogram4Scheduler tooltips, ComfyUI 0.48):
+ * 12 steps, mu 1.25, std 2.25, alpha 0.25. No CFG: BasicGuider. */
+export const IDEOGRAM46_DEFAULTS = { steps: 12, mu: 1.25, std: 2.25, alpha: 0.25 };
+
+/** The canvas grid of the official workflows (ResolutionSelector multiple 32). */
+export const IDEOGRAM46_GRID = 32;
+
+export interface Ideogram46Options {
+  /** ComfyUI input names; refs[0] is the picture being edited */
+  refs?: string[];
+  /** rewrite the prompt into the JSON caption the DiT was trained on. Off
+   * when the prompt already is one. */
+  magicPrompt?: boolean;
+  /** edit only: render on the first reference's own latent (its size) rather
+   * than an empty canvas of spec.width x spec.height. spec.width/height must
+   * still carry the reference size: the scheduler's shift reads them. */
+  refSized?: boolean;
+}
+
+/** Mirrors ComfyUI's image_ideogram_4_6_text_to_image / _image_edit templates
+ * (comfyui-workflow-templates 0.11.130, ComfyUI 0.48). The magic prompt runs
+ * the encoder with the LoRA to write a JSON caption, then the caption is
+ * encoded WITHOUT the LoRA. Edits append the references' latents to the
+ * conditioning (ReferenceMultiLatent) and finish with Ideogram46Snapback,
+ * which restores the pixels the edit left alone. */
+export function ideogram46Graph(
+  spec: ImageGraphSpec,
+  names: Ideogram46Names,
+  opts: Ideogram46Options = {},
+): ComfyGraph {
+  const refs = opts.refs ?? [];
+  const edit = refs.length > 0;
+  const snap = (v: number) => Math.max(256, Math.round(v / IDEOGRAM46_GRID) * IDEOGRAM46_GRID);
+  const width = opts.refSized && edit ? spec.width : snap(spec.width);
+  const height = opts.refSized && edit ? spec.height : snap(spec.height);
+  const graph: ComfyGraph = {
+    unet: { inputs: { unet_name: names.unet, weight_dtype: "default" }, class_type: "UNETLoader" },
+    clip: { inputs: { clip_name: names.clip, type: "ideogram4", device: "default" }, class_type: "CLIPLoader" },
+    vae: { inputs: { vae_name: names.vae }, class_type: "VAELoader" },
+    positive: {
+      inputs: { text: spec.prompt, clip: ["clip", 0] },
+      class_type: "CLIPTextEncode",
+    },
+    noise: { inputs: { noise_seed: spec.seed }, class_type: "RandomNoise" },
+    samplerSelect: { inputs: { sampler_name: "euler" }, class_type: "KSamplerSelect" },
+    sigmas: {
+      inputs: {
+        steps: spec.steps ?? IDEOGRAM46_DEFAULTS.steps,
+        width: Math.max(256, width),
+        height: Math.max(256, height),
+        mu: IDEOGRAM46_DEFAULTS.mu,
+        std: IDEOGRAM46_DEFAULTS.std,
+        alpha: IDEOGRAM46_DEFAULTS.alpha,
+      },
+      class_type: "Ideogram4Scheduler",
+    },
+    guider: { inputs: { model: ["unet", 0], conditioning: ["positive", 0] }, class_type: "BasicGuider" },
+    sampler: {
+      inputs: {
+        noise: ["noise", 0],
+        guider: ["guider", 0],
+        sampler: ["samplerSelect", 0],
+        sigmas: ["sigmas", 0],
+        latent_image: ["latent", 0],
+      },
+      class_type: "SamplerCustomAdvanced",
+    },
+    decode: { inputs: { samples: ["sampler", 0], vae: ["vae", 0] }, class_type: "VAEDecode" },
+    save: { inputs: { filename_prefix: "aurea", images: ["decode", 0] }, class_type: "SaveImage" },
+  };
+
+  refs.forEach((name, i) => {
+    graph[`ref${i + 1}`] = { inputs: { image: name }, class_type: "LoadImage" };
+  });
+
+  if (opts.magicPrompt) {
+    // LoRA on the encoder only (strength_model 0), as the template does
+    graph.magicLora = {
+      inputs: {
+        model: ["unet", 0],
+        clip: ["clip", 0],
+        lora_name: names.magicLora,
+        strength_model: 0,
+        strength_clip: 1,
+      },
+      class_type: "LoraLoader",
+    };
+    // the magic prompt's images group is image1..image50; the aspect it
+    // frames for only matters without references
+    const magicImages: Record<string, [string, number]> = {};
+    refs.forEach((_, i) => {
+      magicImages[`images.image${i + 1}`] = [`ref${i + 1}`, 0];
+    });
+    graph.magic = {
+      inputs: {
+        clip: ["magicLora", 1],
+        prompt: spec.prompt,
+        ...(edit ? {} : { width, height }),
+        seed: spec.seed,
+        max_length: 8192,
+        temperature: 0.7,
+        top_k: 20,
+        top_p: 0.8,
+        ...magicImages,
+      },
+      class_type: "Ideogram46MagicPrompt",
+    };
+    graph.positive.inputs.text = ["magic", 0];
+  }
+
+  if (edit) {
+    // ReferenceMultiLatent's images group is prefixed image0, image1...
+    const refImages: Record<string, [string, number]> = {};
+    refs.forEach((_, i) => {
+      refImages[`images.image${i}`] = [`ref${i + 1}`, 0];
+    });
+    graph.reference = {
+      inputs: {
+        positive: ["positive", 0],
+        vae: ["vae", 0],
+        resolution: "keep resolution",
+        ...refImages,
+      },
+      class_type: "ReferenceMultiLatent",
+    };
+    graph.guider.inputs.conditioning = ["reference", 0];
+    graph.snapback = {
+      inputs: {
+        image: ["decode", 0],
+        reference: ["ref1", 0],
+        change_threshold: 15,
+        blur: 8,
+        feather: 60,
+        shade_match: true,
+      },
+      class_type: "Ideogram46Snapback",
+    };
+    graph.save.inputs.images = ["snapback", 0];
+  }
+
+  if (edit && opts.refSized) {
+    // the first reference's latent, zeroed: the edit keeps its size
+    graph.sampler.inputs.latent_image = ["reference", 2];
+  } else {
+    graph.latent = {
+      inputs: { width, height, batch_size: 1 },
+      class_type: "EmptyFlux2LatentImage",
+    };
+  }
+  return graph;
+}

@@ -1166,6 +1166,56 @@ export const MODEL_REGISTRY: ModelInfo[] = [
     essential: false,
   }),
   withSize({
+    id: "ideogram-4.6",
+    name: "Ideogram 4.6 dev (int8)",
+    use: "image",
+    engine: "ComfyUI · Image Lab (ideogram-4.6)",
+    description:
+      "Ideogram's open-weight 9.3B model: text-to-image and edits with reference pictures, " +
+      "12 steps with no CFG. Its strength is lettering and layout: quote the exact words, say " +
+      "where they sit and give hex colours. A magic prompt LoRA on the Qwen3-VL-8B encoder " +
+      "rewrites a plain prompt into the JSON caption the model was trained on; a prompt that " +
+      "already is a JSON caption goes in verbatim. Needs ComfyUI 0.48+. Gated: accept the " +
+      "licence on Hugging Face and add your token under Settings → AI Providers. " +
+      "Non-commercial, or commercial under US$1M a year in revenue.",
+    files: [
+      {
+        // int8 pair: the official default for a 24 GB card (bf16 wants 80 GB)
+        name: "diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+        url: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/diffusion_models/ideogram_4.6_int8_convrot.safetensors",
+        sizeBytes: 9588217306,
+        // gated: Hugging Face shows the hash only after the licence is accepted
+        sha256: null,
+      },
+      {
+        name: "loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+        url: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors",
+        sizeBytes: 840052936,
+        // gated: Hugging Face shows the hash only after the licence is accepted
+        sha256: null,
+      },
+      {
+        // the same bytes as the gated repo's copy, from Comfy-Org's open repo
+        name: "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+        sizeBytes: 9350798360,
+        sha256: "8bfd0f6e12abf2d2d697ecc888e5e90b0d6741d6708f05799f53afa560452e8f",
+      },
+      {
+        name: "vae/flux2-vae.safetensors",
+        url: "https://huggingface.co/Comfy-Org/Idol/resolve/main/vae/flux2-vae.safetensors",
+        sizeBytes: 336211292,
+        sha256: "868fe7b343cc8f3a19dbcfcafbc3d5f888802be3f89bd81b65b3621a066ce8f3",
+      },
+    ],
+    license: {
+      name: "Ideogram 4.6 Non-Commercial License",
+      url: "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev-Comfy/blob/main/model_licenses/LICENSE-IDEOGRAM-4-6-NON-COMMERCIAL",
+      gated: true,
+    },
+    essential: false,
+  }),
+  withSize({
     id: "idol",
     name: "Idol (image → 3D Gaussian splat)",
     use: "3d",

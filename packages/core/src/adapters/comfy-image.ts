@@ -14,11 +14,13 @@ import { ComfyClient } from "../comfy/client.js";
 import {
   esrganUpscaleGraph,
   h3ImageGraph,
+  ideogram46Graph,
   kromossGraph,
   krea2Graph,
   qwenEditGraph,
   zImageGraph,
   type H3ImageNames,
+  type Ideogram46Names,
   type KromossNames,
   type ImageGraphSpec,
 } from "../comfy/graphs.js";
@@ -44,6 +46,10 @@ const NODE_STAGE: Record<string, string> = {
   TextEncodeQwenImageEditPlus: "Encoding references",
   CLIPLoaderGGUF: "Loading models",
   MiniMaxH3ImageConditioning: "Encoding the prompt",
+  Ideogram46MagicPrompt: "Writing the caption",
+  CLIPTextEncode: "Encoding the prompt",
+  SamplerCustomAdvanced: "Sampling",
+  Ideogram46Snapback: "Restoring untouched pixels",
   KSampler: "Sampling",
   VAEDecode: "Decoding",
   UpscaleModelLoader: "Loading upscaler",
@@ -93,6 +99,26 @@ const H3_ASPECT_SIZE: Record<ImageAspect, [number, number]> = {
   "4:3": [2368, 1760],
   "9:16": [1536, 2720],
 };
+
+/** Ideogram 4.6: one registry entry, four files */
+const IDEOGRAM = { id: "ideogram-4.6", label: "Ideogram 4.6" };
+/** most references Ideogram 4.6 is fed here. ReferenceMultiLatent takes 100
+ * and the magic prompt 50; past a handful each costs encode time and VRAM. */
+export const IDEOGRAM_MAX_REFS = 6;
+
+/** Ideogram 4.6's official workflow renders at 2 MP on a 32 px grid ("2 MP
+ * is the default, and 4 MP still keeps type crisp"). */
+const IDEOGRAM_ASPECT_SIZE: Record<ImageAspect, [number, number]> = {
+  "1:1": [1408, 1408],
+  "3:2": [1728, 1152],
+  "16:9": [1920, 1088],
+  "4:3": [1632, 1216],
+  "9:16": [1088, 1920],
+};
+
+/** A prompt that already is a JSON caption (from Enhance, an agent, or
+ * pasted from Ideogram's docs) skips the magic prompt and goes in verbatim. */
+export const isIdeogramCaption = (prompt: string) => /^\s*\{[\s\S]*\}\s*$/.test(prompt);
 
 const ESRGAN = { id: "realesrgan-x4plus", label: "Real-ESRGAN x4+" };
 const UPSCALE2K = { id: "qwen-edit-upscale2k-lora", label: "Qwen Image Edit — Upscale2K LoRA" };
@@ -162,7 +188,8 @@ export class ComfyImageAdapter implements EngineAdapter {
         job.payload.model === "krea2" ||
         job.payload.model === "qwen-edit" ||
         job.payload.model === "h3-image" ||
-        job.payload.model === "kromoss"
+        job.payload.model === "kromoss" ||
+        job.payload.model === "ideogram-4.6"
       );
     }
     // decks are t2i-only (ref decks are a later rung)
@@ -171,7 +198,8 @@ export class ComfyImageAdapter implements EngineAdapter {
         job.payload.model === "z-image" ||
         job.payload.model === "krea2" ||
         job.payload.model === "h3-image" ||
-        job.payload.model === "kromoss"
+        job.payload.model === "kromoss" ||
+        job.payload.model === "ideogram-4.6"
       );
     }
     return job.payload?.type === "imageUpscale";
@@ -204,7 +232,11 @@ export class ComfyImageAdapter implements EngineAdapter {
             : // kromoss: 5.4 GB int8 DiT + 1.2 GB LoRA + 7.3 GB w4a8 encoder
               model === "kromoss"
               ? 16
-              : 14;
+              : // ideogram-4.6: 9.6 GB int8 DiT + 9.4 GB int8 encoder, which
+                // offloads after the caption is written and encoded
+                model === "ideogram-4.6"
+                ? 20
+                : 14;
     return { klass: "gpu", engineId: "comfy", vramGb: managed ? vram : undefined };
   }
 
@@ -227,12 +259,17 @@ export class ComfyImageAdapter implements EngineAdapter {
         this.requireWeights(H3_ENCODER);
       }
       if (payload.model === "kromoss" && managed) this.requireWeights(KROMOSS);
+      if (payload.model === "ideogram-4.6" && managed) this.requireWeights(IDEOGRAM);
       report({ progress: 1, stage: managed ? "Starting engine" : "Queuing on ComfyUI" });
       return this.comfy.run(async (url) => {
         const outDir = path.join(jobRunDir(job.id), "out");
         fs.mkdirSync(outDir, { recursive: true });
         const h3 = payload.model === "h3-image";
         const h3Edit = h3 && payload.type === "image" && payload.refs.length > 0;
+        const ideo = payload.model === "ideogram-4.6";
+        const ideoEdit = ideo && payload.type === "image" && payload.refs.length > 0;
+        // an Ideogram edit on "Auto" size renders on Picture 1's own latent
+        const ideoRefSized = ideoEdit && payload.type === "image" && payload.sizeMode === "auto";
         // an h3 edit on "Auto" size keeps the picture's own shape: 0x0 tells
         // the node to size the canvas from <Picture 1>
         const [width, height] =
@@ -240,7 +277,9 @@ export class ComfyImageAdapter implements EngineAdapter {
             ? [payload.width, payload.height]
             : h3Edit && payload.type === "image" && payload.sizeMode === "auto"
               ? [0, 0]
-              : (h3 ? H3_ASPECT_SIZE : ASPECT_SIZE)[payload.aspect];
+              : ideoRefSized && payload.type === "image"
+                ? this.refSize(payload.refs[0])
+                : (h3 ? H3_ASPECT_SIZE : ideo ? IDEOGRAM_ASPECT_SIZE : ASPECT_SIZE)[payload.aspect];
         const fold = (p: string) =>
           payload.preset ? `${p}, ${payload.preset.toLowerCase()} style` : p;
         const baseSeed = payload.seed ?? Math.floor(Math.random() * 1_000_000_000);
@@ -248,13 +287,18 @@ export class ComfyImageAdapter implements EngineAdapter {
 
         // qwen-edit: stage the reference images once, reused across the batch
         const refNames: string[] = [];
-        if (payload.type === "image" && (payload.model === "qwen-edit" || h3Edit)) {
+        if (payload.type === "image" && (payload.model === "qwen-edit" || h3Edit || ideoEdit)) {
           if (payload.refs.length === 0) {
             throw new Error("qwen-edit needs at least one reference image (character bible refs)");
           }
           if (h3 && payload.refs.length > H3_IMAGE_MAX_REFS) {
             throw new Error(
               `H3-Image takes up to ${H3_IMAGE_MAX_REFS} references here, got ${payload.refs.length}`,
+            );
+          }
+          if (ideo && payload.refs.length > IDEOGRAM_MAX_REFS) {
+            throw new Error(
+              `Ideogram 4.6 takes up to ${IDEOGRAM_MAX_REFS} references here, got ${payload.refs.length}`,
             );
           }
           report({ progress: 2, stage: "Uploading references" });
@@ -294,6 +338,12 @@ export class ComfyImageAdapter implements EngineAdapter {
           };
           const graph = h3
             ? h3ImageGraph(spec, this.h3Names(), refNames)
+            : ideo
+              ? ideogram46Graph(spec, this.ideogramNames(), {
+                  refs: refNames,
+                  magicPrompt: !isIdeogramCaption(item.prompt),
+                  refSized: ideoRefSized,
+                })
             : payload.model === "kromoss"
               ? kromossGraph(spec, this.kromossNames())
             : payload.type === "image" && payload.model === "qwen-edit"
@@ -317,7 +367,11 @@ export class ComfyImageAdapter implements EngineAdapter {
                 ? 25 * 60_000
                 : h3
                   ? 20 * 60_000
-                  : undefined,
+                  : // ideogram: the magic prompt writes up to two LLM
+                    // passes before the 12 steps; the cold load is ~19 GB
+                    ideo
+                    ? 20 * 60_000
+                    : undefined,
             onNode: (classType) => {
               const stage = NODE_STAGE[classType];
               if (stage) report({ stage: `${stage}${label}` });
@@ -371,6 +425,26 @@ export class ComfyImageAdapter implements EngineAdapter {
       clip: name("text_encoders", "qwen3.5_9b_w4a8_gptq.safetensors"),
       vae: name("vae", "flux2-vae_small.safetensors"),
     };
+  }
+
+  private ideogramNames(): Ideogram46Names {
+    const name = (category: string, file: string) =>
+      this.models.managedCopy(IDEOGRAM.id) ? path.join(IDEOGRAM.id, category, file) : file;
+    return {
+      unet: name("diffusion_models", "ideogram_4.6_int8_convrot.safetensors"),
+      clip: name("text_encoders", "qwen3vl_8b_int8_convrot.safetensors"),
+      magicLora: name("loras", "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"),
+      vae: name("vae", "flux2-vae.safetensors"),
+    };
+  }
+
+  /** Pixel size of a project-relative reference, for a ref-sized render. */
+  private refSize(ref: string): [number, number] {
+    const abs = path.join(this.settings.get().storage.dataRoot, ref);
+    if (!fs.existsSync(abs)) throw new Error(`reference image not found: ${ref}`);
+    const size = imageSize(abs);
+    if (!size) throw new Error(`can't read the size of ${ref}; pick an aspect instead of Auto`);
+    return [size.width, size.height];
   }
 
   /** Managed-mode preflight for one registry model. "Ready" spans both a
