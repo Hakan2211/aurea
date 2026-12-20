@@ -893,6 +893,11 @@ export class Labs {
       ? this.runtime.componentReady("comfy") &&
         this.models.ready("ltx-23-22b-fp8")
       : true;
+    // H3 shares the LTX ComfyUI unless it has its own URL; a managed one counts
+    // even while asleep, because the render starts it
+    const h3Server =
+      !!this.comfy.minimaxUrl() ||
+      (!engines.minimaxUrl.trim() && managed && this.runtime.componentReady("comfy"));
     return {
       engines: [
         {
@@ -922,7 +927,9 @@ export class Labs {
           // by the LTX pipeline being set up
           // an empty minimaxUrl no longer means "unconfigured" — it means H3
           // shares the LTX ComfyUI, which is the normal setup on core 0.30+
-          available: !!this.comfy.minimaxUrl() && this.models.ready("minimax-h3-gguf"),
+          // a managed engine that is asleep has no URL yet, but an H3 render
+          // boots it (minimaxUrlEnsured), so asleep is not unavailable
+          available: h3Server && this.models.ready("minimax-h3-gguf"),
         },
         {
           id: "seedance",
@@ -946,7 +953,7 @@ export class Labs {
                 "the start frame) — switch it off per render under Quality for a prompt written to " +
                 "a structure, like multi-shot prose."
               : " Add LTX 2.5 Prompt Enhancer in Settings → Models to auto-expand short prompts."),
-        "minimax-h3": !this.comfy.minimaxUrl()
+        "minimax-h3": !h3Server
           ? "Needs a ComfyUI on 0.30.0+ — the same one LTX uses will do (its core carries the " +
             "MiniMaxH3 nodes). Start it, or give H3 its own URL in Settings → Engines"
           : !this.models.ready("minimax-h3-gguf")
