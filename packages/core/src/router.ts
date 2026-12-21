@@ -65,6 +65,8 @@ import {
   directionPhrases,
   lintDirectionNote,
   resolveKeyframeRefs,
+  gptKeyframe,
+  GPT_IMAGE_26_SUNBURST,
   type Production,
   type Shot,
   shotComposeSchema,
@@ -1217,11 +1219,25 @@ Never include: ${negative}` : "");
         try {
           const { shot, scene } = ctx.studio.getShotContext(input.project, input.shotId);
           const bible = ctx.studio.getBible(input.project);
-          const refs = resolveKeyframeRefs(shot, scene, bible);
+          const gpt = input.maker === "gpt" ? gptKeyframe(shot, scene, bible) : null;
+          const refs = gpt?.refs ?? resolveKeyframeRefs(shot, scene, bible);
           if (refs.length === 0) {
             throw new Error(
               "no reference images for this shot — give it characters with bible refs (seed the Animal Sitcom bible, or add refs in /bible) first",
             );
+          }
+          if (gpt) {
+            const payload: JobPayload = {
+              type: "image",
+              prompt: input.prompt?.trim() || gpt.prompt,
+              model: GPT_IMAGE_26_SUNBURST,
+              quality: "low",
+              aspect: input.aspect,
+              count: input.count,
+              refs,
+              board: { shotId: shot.id },
+            };
+            return generate(ctx, payload, input.project);
           }
           const prompt = input.prompt?.trim() || composeKeyframePrompt(shot, scene, bible);
           return ctx.engine.enqueue({

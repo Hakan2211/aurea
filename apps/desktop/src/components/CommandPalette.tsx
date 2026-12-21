@@ -91,7 +91,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       },
       {
         id: "review",
-        label: "Review and approve takes",
+        label: "See what is waiting for you",
         group: "Action",
         hint: "Story › Episodes",
         run: go("/story/episodes"),

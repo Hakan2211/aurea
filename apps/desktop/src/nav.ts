@@ -9,7 +9,7 @@ import { House, BookOpen, Sparkles, Film, type LucideIcon } from "lucide-react";
 export type AreaKey = "home" | "story" | "create" | "edit";
 
 export interface AreaTab {
-  /** url segment under the area: /story/board */
+  /** url segment under the area: /story/episodes */
   key: string;
   label: string;
   /** one line for the palette — what you'd do here */
@@ -39,13 +39,12 @@ export const AREAS: Area[] = [
   {
     key: "story",
     label: "Story",
-    blurb: "Board, script, cast",
+    blurb: "Episodes, script, cast",
     icon: BookOpen,
     path: "/story",
     tabs: [
-      { key: "board", label: "Board", hint: "Storyboard every shot of an episode" },
+      { key: "episodes", label: "Episodes", hint: "Every step of an episode: what waits for you, what comes next" },
       { key: "script", label: "Script", hint: "Write the screenplay and shot list" },
-      { key: "episodes", label: "Episodes", hint: "Review, approve and retake shots" },
       { key: "cast", label: "Cast & places", hint: "Characters, voices and locations" },
     ],
   },
@@ -86,7 +85,7 @@ export const tabPath = (area: AreaKey, tab: string) => `/${area}/${tab}`;
 export const LEGACY_ROUTES: Record<string, string> = {
   studio: "/story/script",
   script: "/story/script",
-  storyboard: "/story/board",
+  storyboard: "/story/episodes",
   desk: "/story/episodes",
   bible: "/story/cast",
   images: "/create/image",

@@ -2,15 +2,14 @@
  *
  * One question answered first: what should I do next? The "continue" card
  * picks the active project's furthest-from-done episode and names ONE next
- * step from its shots' derived stages (shotStage): review rendered takes →
- * board unboarded shots → write the script → assemble. Below it: quick create,
+ * step, the same one its episode page names (episodeSteps, shotTodo). Below it: quick create,
  * latest renders, and the project list. Nothing here is new data — it is a
  * read of production, jobs and the library the other screens already use. */
 
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { ArrowRight, Box, Clapperboard, Image, Mic, Music, Plus } from "lucide-react";
-import { shotStage, type ShotStage } from "@aurea/shared";
+import { currentStep, episodeSteps, shotStage, shotTodo, waitsForPerson, type ShotStage, type StepId } from "@aurea/shared";
 import { useAssets, useJobs, useProduction, useProjects } from "@/hooks";
 import { cx } from "@/components/ui";
 import { useDirector } from "@/components/DirectorPanel";
@@ -28,10 +27,10 @@ const STAGE_COLOR: Record<ShotStage, string> = {
   approved: "bg-sage",
 };
 const STAGE_LABEL: Record<ShotStage, string> = {
-  script: "Script only",
-  voiced: "Voiced",
-  boarded: "Boarded",
-  rendered: "Rendered, needs review",
+  script: "Written",
+  voiced: "Has voices",
+  boarded: "Has a picture",
+  rendered: "Has a video",
   approved: "Approved",
 };
 
@@ -63,8 +62,8 @@ function ContinueCard() {
           stages,
           total: shots.length,
           approved: count("approved"),
-          review: count("rendered"),
-          unboarded: count("script") + count("voiced"),
+          waiting: shots.filter((s) => waitsForPerson(shotTodo(s))).length,
+          step: currentStep(episodeSteps(shots)).id,
         };
       }),
     );
@@ -108,18 +107,17 @@ function ContinueCard() {
     );
   }
 
-  const { season, episode, stages, total, approved, review, unboarded } = summary;
+  const { season, episode, stages, total, approved, waiting, step } = summary;
   const code = `S${pad2(season.number)}E${pad2(episode.number)}`;
-  const next =
-    total === 0
-      ? { label: "Write the script", to: "/story/script" }
-      : review > 0
-        ? { label: `Review ${review} new take${review === 1 ? "" : "s"}`, to: `/story/episodes/${episode.id}` }
-        : unboarded > 0
-          ? { label: `Board ${unboarded} shot${unboarded === 1 ? "" : "s"}`, to: "/story/board" }
-          : approved < total
-            ? { label: "Render the boarded shots", to: `/story/episodes/${episode.id}` }
-            : { label: "Assemble in the timeline", to: "/edit/timeline" };
+  const page = `/story/episodes/${episode.id}`;
+  const STEP: Record<StepId, { label: string; to: string }> = {
+    script: { label: "Write the script", to: "/story/script" },
+    pictures: { label: "Continue with the pictures", to: page },
+    voices: { label: "Continue with the voices", to: page },
+    video: { label: "Continue with the videos", to: page },
+    final: { label: "Finish the episode", to: "/edit/timeline" },
+  };
+  const next = waiting > 0 ? { label: `Look at ${waiting} waiting for you`, to: page } : STEP[step];
   const pct = total ? Math.round((approved / total) * 100) : 0;
 
   return (
@@ -133,14 +131,14 @@ function ContinueCard() {
           <p className="mt-1 text-base text-fog">
             {total === 0
               ? "No shots yet"
-              : `${approved} of ${total} shots approved${review ? ` · ${review} waiting for you` : ""}`}
+              : `${approved} of ${total} shots finished${waiting ? ` · ${waiting} waiting for you` : ""}`}
           </p>
         </div>
         <div className="flex flex-wrap gap-2.5">
           <PrimaryButton onClick={() => navigate(next.to)}>
             {next.label} <ArrowRight size={16} />
           </PrimaryButton>
-          <SecondaryButton onClick={() => navigate("/story/board")}>Open the board</SecondaryButton>
+          <SecondaryButton onClick={() => navigate(page)}>Open the episode</SecondaryButton>
         </div>
       </div>
 

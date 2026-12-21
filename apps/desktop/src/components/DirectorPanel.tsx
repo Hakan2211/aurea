@@ -3,7 +3,7 @@
  * Until 2026-11 the Director was a destination: chat on the left, board on the
  * right, at "/". Now the chat is a helper that opens beside WHATEVER you are
  * working on — Story, Create or Edit — the way an editor's AI chat sits beside
- * the file. The board moved to Story › Board and talks to the chat through this
+ * the file. The board moved to Story › Episodes and talks to the chat through this
  * context: selecting a shot there puts its chip on the composer here.
  *
  * Other screens hand the chat a brief with `openWith(text)` (Formats' "Chat
@@ -39,7 +39,7 @@ interface DirectorApi {
   /** open the panel with the composer pre-filled */
   openWith: (text: string) => void;
   seed: DirectorSeed | null;
-  /** the shot the chat is talking about (set by Story › Board) */
+  /** the shot the chat is talking about (set by Story › Episodes) */
   shot: ShotContext | null;
   setShot: (shot: ShotContext | null) => void;
   attach: AttachApi;

@@ -61,6 +61,23 @@ export function resolveKeyframeRefs(shot: Shot, scene: Scene | undefined, bible:
   return refs;
 }
 
+/** GPT Image takes up to 16 references, so everybody in the shot comes along,
+ * and the prompt says who is who. */
+export function gptKeyframe(shot: Shot, scene: Scene | undefined, bible: Bible): { prompt: string; refs: string[] } {
+  const refs: string[] = [];
+  const names: string[] = [];
+  const add = (ref: string | null | undefined, what: string) => {
+    if (!ref || refs.includes(ref) || refs.length >= 16) return;
+    refs.push(ref);
+    names.push(`image ${refs.length} is ${what}`);
+  };
+  for (const c of shotCharacters(shot, bible)) add(characterRef(c), `${c.name}, keep this character exactly`);
+  const location = shotLocation(shot, scene, bible);
+  add(location?.refs[0], `the set, ${location?.name}, keep this room exactly`);
+  const who = names.length ? `Reference pictures: ${names.join("; ")}. ` : "";
+  return { prompt: who + composeKeyframePrompt(shot, scene, bible), refs };
+}
+
 /* ---------- cinematography-bank resolution ----------
  * Camera-spec fields stay plain strings, but once the doc-26 bank is imported
  * into the bible a value that names a bank entry — its id ("ws"), its name

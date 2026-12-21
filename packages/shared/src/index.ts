@@ -1773,6 +1773,8 @@ export const shotSchema = z.object({
   /** library relPath of the lip-synced result (S-P2) */
   lipsync: z.string().nullable().default(null),
   status: shotStatusSchema.default("draft"),
+  /** only words on black (an end slate): nothing to draw, voice or render */
+  textCard: z.boolean().default(false),
   notes: z.string().default(""),
   /** direction that accumulates take over take ("tighter framing", "let the
    * pause land") — appended by Retake-with-note, ridden by the next render's
@@ -1918,6 +1920,9 @@ export const storyboardGenerateSchema = z.object({
   seed: z.number().int().optional(),
   /** takes per run — each lands as its own keyframe on the shot */
   count: z.number().int().min(1).max(4).default(1),
+  /** "local" is Qwen Edit, free, best with one character. "gpt" is GPT Image
+   * 2.6 Sunburst at low quality, paid, and holds several characters. */
+  maker: z.enum(["local", "gpt"]).default("local"),
 });
 export type StoryboardGenerate = z.input<typeof storyboardGenerateSchema>;
 
@@ -2813,6 +2818,7 @@ export type CoverageRun = z.infer<typeof coverageRunSchema>;
 export * from "./coverage.js";
 export * from "./falImage.js";
 export * from "./storyboard.js";
+export * from "./episodeSteps.js";
 export * from "./cinematographyBank.js";
 export * from "./refSheet.js";
 export * from "./shotSpec.js";

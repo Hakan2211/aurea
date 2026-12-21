@@ -3,7 +3,6 @@ import { AppShell } from "@/components/AppShell";
 import { AreaLayout, lastTabKey } from "@/components/AreaLayout";
 import { FirstRunWizard } from "@/components/FirstRunWizard";
 import { AssetLibrary } from "@/screens/AssetLibrary";
-import { BoardScreen } from "@/screens/Director";
 import { Formats } from "@/screens/Formats";
 import { HomeScreen } from "@/screens/Home";
 import { ImageLab } from "@/screens/ImageLab";
@@ -14,7 +13,7 @@ import { SfxLab } from "@/screens/SfxLab";
 import { WriteLab } from "@/screens/WriteLab";
 import { SettingsScreen } from "@/screens/SettingsScreen";
 import { StudioScreen } from "@/screens/Studio";
-import { DeskScreen } from "@/screens/desk/DeskScreen";
+import { EpisodeScreen } from "@/screens/episode/EpisodeScreen";
 import { BibleScreen } from "@/screens/Bible";
 import { VideoLab } from "@/screens/VideoLab";
 import { Model3dLab } from "@/screens/Model3dLab";
@@ -26,7 +25,7 @@ import { AREAS, LEGACY_ROUTES, type AreaKey } from "@/nav";
  *
  * Route map since the 2026-11 simplification (docs/UI-SIMPLIFY-PLAN.md):
  *   /                 Home
- *   /story/:tab       board · script · episodes(/:episodeId) · cast
+ *   /story/:tab       episodes(/:episodeId) · script · cast
  *   /create/:tab      image · midjourney · video · voice · music · 3d
  *   /edit/:tab        timeline · formats
  *   /assets /jobs /settings   utilities
@@ -62,11 +61,12 @@ export function App() {
 
           <Route path="story" element={<AreaLayout area="story" />}>
             <Route index element={<AreaIndex area="story" />} />
-            <Route path="board" element={<BoardScreen />} />
             <Route path="script" element={<StudioScreen />} />
-            <Route path="episodes" element={<DeskScreen />} />
-            <Route path="episodes/:episodeId" element={<DeskScreen />} />
+            <Route path="episodes" element={<EpisodeScreen />} />
+            <Route path="episodes/:episodeId" element={<EpisodeScreen />} />
             <Route path="cast" element={<BibleScreen />} />
+            {/* the board and the review desk became one page, 2026-12-21 */}
+            <Route path="board" element={<Redirect to="/story/episodes" />} />
           </Route>
 
           <Route path="create" element={<AreaLayout area="create" />}>
