@@ -5,7 +5,7 @@
  * but it also separates "it exists" from "a person has said yes to it", which
  * is what puts a shot under "waiting for you". */
 
-import { spokenLines } from "./assembly.js";
+import { approvedWhole, lineTodo, madeByLine, spokenLines } from "./clips.js";
 import { GPT_IMAGE_26_RATE, GPT_IMAGE_26_REF } from "./falImage.js";
 import { characterRef, shotCharacters, shotLocation } from "./storyboard.js";
 import type { Bible, Scene, ScriptLine, Shot, ShotKeyframe, ShotTake } from "./index.js";
@@ -39,12 +39,35 @@ export function shotVideo(shot: Shot): ShotTake | undefined {
 
 export function shotTodo(shot: Shot): ShotTodo {
   if (shot.textCard) return "text";
-  if (shot.status === "approved") return "done";
+  if (approvedWhole(shot)) return "done";
   const picture = shotPicture(shot);
   if (!picture) return "picture";
   if (!picture.approved) return "check-picture";
+  if (madeByLine(shot)) {
+    const lines = spokenLines(shot).map((l) => lineTodo(shot, l.id));
+    if (lines.includes("check")) return "check-video";
+    if (lines.includes("voice")) return "voices";
+    return lines.includes("video") ? "video" : "done";
+  }
   if (shotVideo(shot)) return "check-video";
   return missingVoices(shot).length ? "voices" : "video";
+}
+
+/** how many clips a shot needs, and how many of them a person has approved */
+export function clipCount(shot: Shot): { done: number; total: number } {
+  if (shot.textCard) return { done: 0, total: 0 };
+  const total = Math.max(1, spokenLines(shot).length);
+  if (approvedWhole(shot)) return { done: total, total };
+  if (!madeByLine(shot)) return { done: 0, total };
+  return { done: spokenLines(shot).filter((l) => lineTodo(shot, l.id) === "done").length, total };
+}
+
+/** The clips that can be made now: a line each, or null for the whole shot.
+ * Empty until the picture has its yes; a line waits for its own voice. */
+export function clipsToMake(shot: Shot): Array<string | null> {
+  if (shot.textCard || approvedWhole(shot) || !shotPicture(shot)?.approved) return [];
+  if (!madeByLine(shot)) return shotTodo(shot) === "video" ? [null] : [];
+  return spokenLines(shot).filter((l) => lineTodo(shot, l.id) === "video").map((l) => l.id);
 }
 
 export const waitsForPerson = (todo: ShotTodo) => todo === "check-picture" || todo === "check-video";
@@ -60,7 +83,8 @@ export interface EpisodeStep {
 export function episodeSteps(shots: Shot[]): EpisodeStep[] {
   const real = shots.filter((s) => !s.textCard);
   const lines = real.flatMap(spokenLines).length;
-  const video = real.filter((s) => s.status === "approved").length;
+  const clips = real.map(clipCount);
+  const sum = (key: "done" | "total") => clips.reduce((n, c) => n + c[key], 0);
   return [
     { id: "script", done: shots.length ? 1 : 0, total: 1 },
     {
@@ -69,7 +93,7 @@ export function episodeSteps(shots: Shot[]): EpisodeStep[] {
       total: real.length,
     },
     { id: "voices", done: lines - real.flatMap(missingVoices).length, total: lines },
-    { id: "video", done: video, total: real.length },
+    { id: "video", done: sum("done"), total: sum("total") },
     { id: "final", done: 0, total: 1 },
   ];
 }

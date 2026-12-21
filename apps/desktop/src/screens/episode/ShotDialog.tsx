@@ -2,9 +2,15 @@
  * walks straight on to the next thing that is waiting. */
 
 import { useEffect, useRef, useState } from "react";
-import { MoreHorizontal, Play } from "lucide-react";
+import { Check, MoreHorizontal, Play } from "lucide-react";
 import {
+  approvedWhole,
+  clipsToMake,
+  lineClip,
+  lineClips,
+  lineTodo,
   lineVoice,
+  madeByLine,
   pictureCost,
   plainTitle,
   shotPicture,
@@ -52,6 +58,7 @@ export function ShotDialog({
   const voice = useRef<HTMLAudioElement | null>(null);
   const [pictureId, setPictureId] = useState<string | null>(null);
   const [takeId, setTakeId] = useState<string | null>(null);
+  const [lineId, setLineId] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [note, setNote] = useState("");
   const [force, setForce] = useState(false);
@@ -59,14 +66,41 @@ export function ShotDialog({
 
   const s = ep.state(shot);
   const line = stateLine(shot, s);
-  const takes = shot.videoTakes.filter((t) => !t.preview);
-  const picture = shot.keyframes.find((k) => k.id === pictureId) ?? shotPicture(shot);
-  const take = takes.find((t) => t.id === takeId) ?? shotVideo(shot);
-  const onPicture = s.todo === "check-picture" || s.todo === "picture" || !take;
   const lines = spokenLines(shot);
+  /* a shot with several lines is judged clip by clip: the first one waiting
+   * opens by itself, any other is a click on its line */
+  const byLine = madeByLine(shot) && !["picture", "check-picture"].includes(s.todo) && !approvedWhole(shot);
+  const clipState = (id: string) => (ep.clipMaking(shot, id) ? "making" : lineTodo(shot, id));
+  const current = byLine
+    ? (lines.find((l) => l.id === lineId) ?? lines.find((l) => lineTodo(shot, l.id) === "check") ?? lines[0]!)
+    : null;
+  const now = current ? clipState(current.id) : null;
+  const takes = current ? lineClips(shot, current.id) : shot.videoTakes.filter((t) => !t.preview);
+  const picture = shot.keyframes.find((k) => k.id === pictureId) ?? shotPicture(shot);
+  const take = takes.find((t) => t.id === takeId) ?? (current ? lineClip(shot, current.id) : shotVideo(shot));
+  const onPicture = !current && (s.todo === "check-picture" || s.todo === "picture" || !take);
+  const canJudge = current ? !!take && now !== "making" && (now === "check" || take.id !== lineClip(shot, current.id)?.id) : s.waiting;
+  const canChange = current ? !!take && now !== "making" : s.waiting;
+  const toMake = ep.clipsToMake(shot);
   const broken = take?.verify?.status === "broken" ? take.verify.reasons.join("; ") : null;
   const char = (id: string | null) => ep.bible.bible.characters.find((c) => c.id === id)?.name ?? id ?? "";
   const cost = pictureCost(shot, scene, ep.bible.bible);
+
+  const pick = (id: string) => {
+    setLineId(id);
+    setTakeId(null);
+    setForce(false);
+    setChanging(false);
+    setNote("");
+    action.clear();
+  };
+  /** the next clip of this shot that waits, else the next shot */
+  const onward = () => {
+    const rest = lines.find((l) => l.id !== current?.id && lineTodo(shot, l.id) === "check");
+    if (current && rest) pick(rest.id);
+    else if (current && !review) pick(current.id);
+    else onNext();
+  };
 
   const approve = () =>
     action.run(async () => {
@@ -80,14 +114,14 @@ export function ShotDialog({
         throw new Error(`This video has a problem: ${broken}. Press again if you want it anyway.`);
       }
       await ep.prod.approveShot(shot.id, take.id, !!broken);
-    }, onNext);
+    }, onward);
 
   const send = () =>
     action.run(async () => {
       if (onPicture) {
         if (picture) await ep.changePicture(shot, picture.asset, note);
-      } else await ep.changeVideo(shot, note);
-    }, onNext);
+      } else await ep.changeVideo(shot, note, current?.id ?? null);
+    }, onward);
 
   const play = (asset: string) => {
     voice.current ??= new Audio();
@@ -128,7 +162,7 @@ export function ShotDialog({
       </ModalHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
-        {onPicture ? (
+        {onPicture || !take ? (
           picture ? (
             <button
               onClick={() => view(ep.url(picture.asset), shot.keyframes.map((k) => ep.url(k.asset)))}
@@ -144,8 +178,8 @@ export function ShotDialog({
           )
         ) : (
           <video
-            key={take!.id}
-            src={ep.url(take!.asset)}
+            key={take.id}
+            src={ep.url(take.asset)}
             poster={ep.url(picture?.asset)}
             controls
             autoPlay={!!review}
@@ -156,13 +190,34 @@ export function ShotDialog({
 
         {/* ---- the verdict, or the one thing to do ---- */}
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
-          {s.waiting && (
-            <>
+          {canJudge && (
               <GoldButton onClick={approve} disabled={action.busy}>
-                {force ? "Approve it anyway" : onPicture ? "Approve picture" : "Approve video"}
+                {force ? "Approve it anyway" : onPicture ? "Approve picture" : current ? "Approve this clip" : "Approve video"}
               </GoldButton>
-              <GhostButton onClick={() => setChanging((c) => !c)}>Needs a change</GhostButton>
-            </>
+          )}
+          {canChange && <GhostButton onClick={() => setChanging((c) => !c)}>Needs a change</GhostButton>}
+          {current && now === "video" && clipsToMake(shot).includes(current.id) && (
+            <GoldButton onClick={() => action.run(() => ep.makeVideo(shot, current.id))} disabled={action.busy}>
+              Make this clip
+            </GoldButton>
+          )}
+          {current && toMake.length > 1 && (
+            <GhostButton
+              onClick={() =>
+                action.run(async () => {
+                  for (const id of toMake) await ep.makeVideo(shot, id);
+                })
+              }
+              disabled={action.busy}
+            >
+              Make all {toMake.length} missing clips
+            </GhostButton>
+          )}
+          {current && (
+            <span className="text-sm text-fog">
+              Line {lines.indexOf(current) + 1} of {lines.length}
+              {now === "making" ? ": this clip is being made" : now === "done" ? ": approved" : now === "voice" ? ": needs its voice first" : ""}
+            </span>
           )}
           {!s.making && s.todo === "picture" && (
             <GoldButton onClick={() => action.run(() => ep.makePicture(shot))} disabled={action.busy}>
@@ -172,14 +227,14 @@ export function ShotDialog({
           {!s.making && s.todo === "voices" && (
             <GoldButton onClick={() => ep.recordVoices(scene, [shot])}>Record the missing voices</GoldButton>
           )}
-          {!s.making && s.todo === "video" && (
+          {!current && !s.making && s.todo === "video" && (
             <GoldButton onClick={() => action.run(() => ep.makeVideo(shot))} disabled={action.busy}>
               Make the video
             </GoldButton>
           )}
         </div>
 
-        {changing && s.waiting && (
+        {changing && canChange && (
           <div className="mt-3">
             <label htmlFor="change-note" className="text-sm text-fog">
               What should it look like?
@@ -213,7 +268,14 @@ export function ShotDialog({
             {lines.map((l) => {
               const rec = lineVoice(shot, l.id);
               return (
-                <li key={l.id} className="grid grid-cols-[40px_96px_1fr_auto] items-center gap-3 border-b border-cream/8 py-2 text-sm">
+                <li
+                  key={l.id}
+                  className={cx(
+                    "grid items-center gap-3 border-b border-cream/8 py-2 text-sm",
+                    byLine ? "grid-cols-[40px_96px_1fr_120px_auto]" : "grid-cols-[40px_96px_1fr_auto]",
+                    l.id === current?.id && "bg-gold/8",
+                  )}
+                >
                   {rec ? (
                     <button onClick={() => play(rec.asset)} aria-label={`Play: ${l.text}`} className="flex h-9 w-9 items-center justify-center rounded-full text-gold hover:bg-gold/10">
                       <Play size={14} />
@@ -222,7 +284,20 @@ export function ShotDialog({
                     <span />
                   )}
                   <span className="truncate font-medium text-cream">{char(l.character)}</span>
-                  <span className={rec ? "text-cream/85" : "text-fog"}>{l.text}</span>
+                  {byLine ? (
+                    <>
+                      <button
+                        onClick={() => pick(l.id)}
+                        aria-pressed={l.id === current?.id}
+                        className={cx("text-left hover:text-gold", rec ? "text-cream/85" : "text-fog")}
+                      >
+                        {l.text}
+                      </button>
+                      <ClipState state={clipState(l.id)} />
+                    </>
+                  ) : (
+                    <span className={rec ? "text-cream/85" : "text-fog"}>{l.text}</span>
+                  )}
                   <button
                     onClick={() => ep.recordLine(scene, l.id)}
                     disabled={ep.lineMaking(l.id)}
@@ -271,5 +346,23 @@ export function ShotDialog({
         )}
       </div>
     </Modal>
+  );
+}
+
+const CLIP_STATE = {
+  voice: ["No voice yet", "text-[#e08a7c]"],
+  video: ["No clip yet", "text-fog"],
+  making: ["Being made", "text-gold"],
+  check: ["Waiting for you", "text-gold"],
+  done: ["Approved", "text-sage"],
+} as const;
+
+function ClipState({ state }: { state: keyof typeof CLIP_STATE }) {
+  const [text, tone] = CLIP_STATE[state];
+  return (
+    <span className={cx("flex items-center gap-1 text-xs", tone)}>
+      {state === "done" && <Check size={13} />}
+      {text}
+    </span>
   );
 }

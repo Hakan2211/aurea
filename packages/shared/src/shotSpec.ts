@@ -21,6 +21,7 @@
  * are measured by the caller (studiod probes them) and passed in, because a
  * voice take's length is the one fact the production documents don't hold. */
 
+import { isOffscreen } from "./clips.js";
 import {
   composeKeyframePrompt,
   shotCharacters,
@@ -136,6 +137,15 @@ function dialogueBeat(speaker: BibleCharacter, others: BibleCharacter[], deliver
   return `${parts.join("; ")}.`;
 }
 
+/** Heard, not seen. Whoever is in the picture listens; naming the speaker
+ * would put the line in a visible mouth. */
+function offBeat(others: BibleCharacter[]): string {
+  const who = others.map(speakerPhrase);
+  if (!who.length) return "Nobody is in the picture; a voice is heard from outside it.";
+  const many = who.length > 1;
+  return `${joinNames(who)} ${many ? "listen" : "listens"} to a voice from outside the picture, ${many ? "mouths" : "mouth"} closed the whole time.`;
+}
+
 /** One dialogue line, placed on the shot's clock. Exported because three
  * composers now need the same placement — the Director timeline, the H3 block
  * prompt and the multi-shot prose — and a second implementation of "when does
@@ -146,6 +156,8 @@ export interface PlannedLine {
   /** the picture instruction: who speaks, and that the others don't */
   prompt: string;
   atSec: number;
+  /** heard from outside the picture */
+  off: boolean;
   /** measured take length, or an estimate from the line's word count */
   lengthSec: number;
   /** who says it */
@@ -218,11 +230,14 @@ export function planDialogue(
       lengthSec: round1(lengthSec),
       speaker,
       text: line.text.trim(),
-      prompt: dialogueBeat(
-        speaker,
-        cast.filter((c) => c.id !== speaker.id),
-        line.deliveryNotes,
-      ),
+      off: isOffscreen(line),
+      prompt: isOffscreen(line)
+        ? offBeat(cast.filter((c) => c.id !== speaker.id))
+        : dialogueBeat(
+            speaker,
+            cast.filter((c) => c.id !== speaker.id),
+            line.deliveryNotes,
+          ),
     });
     cursor = atSec + lengthSec + options.gapSec;
   }

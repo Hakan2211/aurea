@@ -173,6 +173,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
               // approving it hands that seed to the full render
               preview: !!job.payload.board?.preview,
               seed: job.payload.seed,
+              lineId: job.payload.board?.lineId,
             });
             /* hard verification (P3.1) + room-tone fallback (P3.2), async —
              * the take is pending until it lands, broken shows red, and a

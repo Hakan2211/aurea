@@ -345,6 +345,7 @@ export async function qcShotTake(deps: ShotComposeDeps, input: QcShot): Promise<
   const composed = await composeShotFromBoard(deps, {
     project: input.project,
     shotId: input.shotId,
+    lineId: take.lineId,
   }).catch((err) => {
     notes.push(`could not compose the shot's intent (${String((err as Error).message)}) — intent checks skipped`);
     return null;

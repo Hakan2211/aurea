@@ -3,7 +3,11 @@
 
 import { useMemo, useState } from "react";
 import {
+  clipCount,
+  clipsToMake,
   laneForShot,
+  lineTodo,
+  madeByLine,
   missingVoices,
   pictureMaker,
   shotTodo,
@@ -27,6 +31,9 @@ export interface ShotState {
 
 const makingOf = (job: Job): Making =>
   job.payload?.type === "image" ? "picture" : job.payload?.type === "tts" ? "voice" : "video";
+
+const boardLine = (job: Job): string | undefined =>
+  job.payload?.type === "video" ? job.payload.board?.lineId : undefined;
 
 const boardShot = (job: Job): string | undefined =>
   job.payload && "board" in job.payload ? job.payload.board?.shotId : undefined;
@@ -52,18 +59,29 @@ export function useEpisode() {
     return map;
   }, [jobs, project]);
 
+  const isLive = (j: Job) => j.status === "running" || j.status === "queued";
+  /** the live video job of one line's clip */
+  const clipMaking = (shot: Shot, lineId: string) =>
+    (byShot.get(shot.id) ?? []).some((j) => isLive(j) && j.payload?.type === "video" && boardLine(j) === lineId);
+
   const state = (shot: Shot): ShotState => {
     const list = byShot.get(shot.id) ?? [];
-    const live = list.find((j) => j.status === "running" || j.status === "queued");
+    const live = list.find(isLive);
     const todo = shotTodo(shot);
     // a failure only matters while the thing it was making is still missing
     const wants: Partial<Record<ShotTodo, Making>> = { picture: "picture", voices: "voice", video: "video" };
-    const failed = live ? undefined : list.find((j) => j.status === "failed" && makingOf(j) === wants[todo]);
+    const failed = live ? undefined : list.find((j) => {
+      if (j.status !== "failed" || makingOf(j) !== wants[todo]) return false;
+      const line = boardLine(j);
+      // a line that has its clip by now has nothing left to complain about
+      return !line || lineTodo(shot, line) === "video";
+    });
     return {
       todo,
       making: live ? makingOf(live) : null,
       failed: failed ? (failed.error ?? "It stopped without saying why.") : null,
-      waiting: !live && waitsForPerson(todo),
+      // a finished clip can be judged while its neighbours are still being made
+      waiting: waitsForPerson(todo) && (!live || (madeByLine(shot) && todo === "check-video")),
     };
   };
 
@@ -95,8 +113,15 @@ export function useEpisode() {
     },
     recordLine: (scene: Scene, lineId: string) => read.read({ sceneId: scene.id, lineIds: [lineId] }),
     voiceProblem: read.error,
-    makeVideo: (shot: Shot) => prod.renderShot(shot.id, { preset: laneForShot(shot) }),
-    changeVideo: (shot: Shot, note: string) => prod.retakeShot(shot.id, note, [], { preset: laneForShot(shot) }),
+    clipMaking,
+    /** the clips of a shot that can start now and haven't */
+    clipsToMake: (shot: Shot) =>
+      clipsToMake(shot).filter((l) => (l ? !clipMaking(shot, l) : !(byShot.get(shot.id) ?? []).some(isLive))),
+    /** a clip per spoken line; null = one take for the whole shot */
+    makeVideo: (shot: Shot, lineId: string | null = null) =>
+      prod.renderShot(shot.id, lineId ? { lineId } : { preset: laneForShot(shot) }),
+    changeVideo: (shot: Shot, note: string, lineId: string | null = null) =>
+      prod.retakeShot(shot.id, note, [], lineId ? { lineId } : { preset: laneForShot(shot) }),
     lineMaking: read.lineActive,
   };
 }
@@ -132,7 +157,9 @@ export function useAction() {
 
 /** one quiet line under a shot: what it is waiting for */
 export function stateLine(shot: Shot, s: ShotState): { text: string; tone: string } {
-  if (s.making) return { text: { picture: "Picture is being made", voice: "Voices are being recorded", video: "Video is being made" }[s.making], tone: "text-gold" };
+  const clips = clipCount(shot);
+  const progress = madeByLine(shot) && s.todo !== "done" && clips.done > 0 ? `, ${clips.done} of ${clips.total} done` : "";
+  if (s.making && !s.waiting) return { text: { picture: "Picture is being made", voice: "Voices are being recorded", video: "Video is being made" }[s.making], tone: "text-gold" };
   if (s.failed) return { text: { picture: "Picture failed", voices: "Voice failed", video: "Video failed" }[s.todo as "picture"] ?? "Failed", tone: "text-[#e08a7c]" };
   const lines = missingVoices(shot).length;
   switch (s.todo) {
@@ -145,9 +172,9 @@ export function stateLine(shot: Shot, s: ShotState): { text: string; tone: strin
     case "voices":
       return { text: `${lines} voice${lines === 1 ? "" : "s"} missing`, tone: "text-[#e08a7c]" };
     case "video":
-      return { text: "Ready for video", tone: "text-fog" };
+      return { text: `Ready for video${progress}`, tone: "text-fog" };
     case "check-video":
-      return { text: "Video waiting for you", tone: "text-gold" };
+      return { text: `Video waiting for you${progress}`, tone: "text-gold" };
     case "done":
       return { text: "Done", tone: "text-sage" };
   }

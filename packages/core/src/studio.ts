@@ -14,6 +14,11 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  approvedWhole,
+  cutTakes,
+  lineClips,
+  madeByLine,
+  spokenLines,
   bibleCinematographySchema,
   bibleSchema,
   CINEMATOGRAPHY_BANK,
@@ -228,7 +233,7 @@ export class StudioStore extends EventEmitter {
     /** the length the render was asked for — qc.shot judges against it (#7);
      * `verify` = true marks the take pending hard verification (P3.1), which
      * the caller runs right after and records with recordTakeVerify */
-    meta: { durationSec?: number; verify?: boolean; preview?: boolean; seed?: number } = {},
+    meta: { durationSec?: number; verify?: boolean; preview?: boolean; seed?: number; lineId?: string } = {},
   ): { shot: Shot; production: Production } {
     const prod = this.getProduction(project);
     const shot = this.allShots(prod).find((s) => s.id === shotId);
@@ -239,6 +244,7 @@ export class StudioStore extends EventEmitter {
       engine,
       label: "",
       preview: meta.preview ?? false,
+      ...(meta.lineId ? { lineId: meta.lineId } : {}),
       ...(meta.seed !== undefined ? { seed: meta.seed } : {}),
       ...(meta.durationSec ? { durationSec: meta.durationSec } : {}),
       ...(meta.verify ? { verify: { status: "pending" as const, reasons: [] } } : {}),
@@ -356,6 +362,17 @@ export class StudioStore extends EventEmitter {
       shot.approvedPreview = { takeId: take.id, seed: take.seed, approvedAt: new Date().toISOString() };
       return { shot, take, production: this.updateProduction(project, prod) };
     }
+    /* A clip speaks one line: the verdict is about that line, and the shot is
+     * only done when each of its lines has an approved clip (clips.ts). */
+    if (take.lineId && madeByLine(shot)) {
+      for (const t of lineClips(shot, take.lineId)) t.approved = t === take;
+      if (!approvedWhole(shot)) {
+        shot.selectedTake = take.id;
+        const all = spokenLines(shot).every((l) => lineClips(shot, l.id).some((t) => t.approved));
+        shot.status = all ? "approved" : "generated";
+        return { shot, take, production: this.updateProduction(project, prod) };
+      }
+    }
     shot.selectedTake = take.id;
     shot.status = "approved";
     return { shot, take, production: this.updateProduction(project, prod) };
@@ -369,9 +386,8 @@ export class StudioStore extends EventEmitter {
   approvedTakeAssets(project: string): string[] {
     const prod = this.getProduction(project);
     return this.allShots(prod)
-      .filter((s) => s.status === "approved")
-      .map((s) => s.videoTakes.find((t) => t.id === s.selectedTake && !t.preview)?.asset)
-      .filter((a): a is string => !!a);
+      .flatMap(cutTakes)
+      .map((t) => t.asset);
   }
 
   /** The cut as the production document orders it (P4): every approved
@@ -380,19 +396,19 @@ export class StudioStore extends EventEmitter {
   approvedTakes(project: string): Array<{ shotId: string; title: string; asset: string }> {
     const prod = this.getProduction(project);
     return this.allShots(prod)
-      .filter((s) => s.status === "approved")
-      .map((s) => ({ shot: s, take: s.videoTakes.find((t) => t.id === s.selectedTake && !t.preview) }))
-      .filter((x): x is { shot: Shot; take: ShotTake } => !!x.take)
-      .map(({ shot, take }) => ({ shotId: shot.id, title: shot.title || shot.id, asset: take.asset }));
+      .flatMap((shot) => cutTakes(shot).map((take) => ({ shotId: shot.id, title: shot.title || shot.id, asset: take.asset })));
   }
 
   /** Desk verdict (P1): direction accumulates on the shot — composeShotSpec
    * folds takeNotes into every later render's prompt. */
-  addTakeNote(project: string, shotId: string, note: string): { shot: Shot; production: Production } {
+  addTakeNote(project: string, shotId: string, note: string, lineId?: string): { shot: Shot; production: Production } {
     const prod = this.getProduction(project);
     const shot = this.allShots(prod).find((s) => s.id === shotId);
     if (!shot) throw new Error(`unknown shot "${shotId}" — production_get lists shot ids`);
-    shot.takeNotes.push(note.trim());
+    const line = lineId ? shot.scriptLines.find((l) => l.id === lineId) : undefined;
+    if (lineId && !line) throw new Error(`unknown line "${lineId}" on shot "${shotId}"`);
+    if (line) line.clipNotes = [...(line.clipNotes ?? []), note.trim()];
+    else shot.takeNotes.push(note.trim());
     return { shot, production: this.updateProduction(project, prod) };
   }
 

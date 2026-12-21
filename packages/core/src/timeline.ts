@@ -8,7 +8,9 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  cutTakes,
   timelineSchema,
+  type Shot,
   type Timeline,
   type TimelineAddClip,
   type TimelineClip,
@@ -132,6 +134,24 @@ export class TimelineStore {
       return placed;
     });
     return this.update(project, tl);
+  }
+
+  /** Lay an approved shot on the base video track: what is missing is added,
+   * its replaced takes leave, and a clip already there keeps its trim. */
+  async layShot(project: string, shot: Shot): Promise<{ clip: TimelineClip | null; timeline: Timeline }> {
+    const want = cutTakes(shot).map((t) => t.asset);
+    const mine = new Set(shot.videoTakes.map((t) => t.asset));
+    const tl = this.get(project);
+    const track = tl.tracks.find((t) => t.kind === "video");
+    if (want.length && track?.clips.some((c) => mine.has(c.asset) && !want.includes(c.asset))) {
+      track.clips = track.clips.filter((c) => !mine.has(c.asset) || want.includes(c.asset));
+      this.update(project, tl);
+    }
+    const laid = () => this.get(project).tracks.find((t) => t.kind === "video")?.clips ?? [];
+    for (const asset of want) {
+      if (!laid().some((c) => c.asset === asset)) await this.addClip(project, { asset, track: "video", label: shot.title || shot.id });
+    }
+    return { clip: laid().find((c) => c.asset === want[0]) ?? null, timeline: this.get(project) };
   }
 
   /* ---- granular clip ops (the Director's edit surface) ----

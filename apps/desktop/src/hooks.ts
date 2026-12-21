@@ -2299,7 +2299,7 @@ export function useBible() {
  * the inspector, and a Director edit all converge on production.json. */
 /** the lane arguments every render-shaped verb shares (CREW_VERBS): the
  * lane, and the two overrides that pick the COMPOSER — engine and multiShot */
-export type ShotLaneOpts = { preset?: string; engine?: string; multiShot?: boolean; seed?: number };
+export type ShotLaneOpts = { preset?: string; engine?: string; multiShot?: boolean; seed?: number; lineId?: string };
 
 export function useProduction() {
   const project = useActiveProjectId();

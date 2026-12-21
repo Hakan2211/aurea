@@ -731,6 +731,8 @@ export const videoPayloadSchema = z.object({
   board: z
     .object({
       shotId: z.string().min(1),
+      /** the one line this clip speaks (clips.ts) */
+      lineId: z.string().min(1).optional(),
       /** P5: the take that lands is a preview — flagged on the take, never
        * bedded with room tone, never the shot's "rendered" milestone */
       preview: z.boolean().optional(),
@@ -1702,6 +1704,10 @@ export const scriptLineSchema = z.object({
   text: z.string().default(""),
   /** per-line VO direction ("more sarcastic") */
   deliveryNotes: z.string().default(""),
+  /** direction for this line's own clip, ridden by its next renders */
+  clipNotes: z.array(z.string()).optional(),
+  /** heard, not seen: the speaker is outside this shot's picture */
+  offscreen: z.boolean().optional(),
 });
 export type ScriptLine = z.infer<typeof scriptLineSchema>;
 
@@ -1739,9 +1745,11 @@ export const shotTakeSchema = z.object({
   /** engine that produced it ("ltx2", "seedance", "chatterbox") */
   engine: z.string().default(""),
   label: z.string().default(""),
-  /** the script line this take speaks (voTakes from a table read carry it, so
-   * the scene strip can pair each line with its newest recording) */
+  /** the script line this take speaks: a table-read recording, or a video clip
+   * of a shot that is made line by line (clips.ts) */
   lineId: z.string().optional(),
+  /** a person's verdict on a line's clip; absent = nobody has judged it yet */
+  approved: z.boolean().optional(),
   /** the length the render was ASKED for, in seconds. qc.shot compares the
    * take against this rather than against a recomposed default, which warned
    * on every correct take of the pilot (defect #7, 2026-09-02) */
@@ -1980,6 +1988,10 @@ export const shotComposeSchema = z.object({
   /** compose the beats as ONE cutting prose paragraph (LTX 2.5 multi-shot).
    * Omitted = whatever the lane says. */
   multiShot: z.boolean().optional(),
+  /** make the clip of this one spoken line instead of the whole shot */
+  lineId: z.string().optional(),
+  /** draft speed over the lane's own tier; an LTX 2.5 draft can be finished */
+  fast: z.boolean().optional(),
 });
 export type ShotCompose = z.input<typeof shotComposeSchema>;
 
@@ -2827,6 +2839,7 @@ export * from "./multiShot.js";
 export * from "./ia2v.js";
 export * from "./craftRules.js";
 export * from "./assembly.js";
+export * from "./clips.js";
 export * from "./direction.js";
 export * from "./preview.js";
 export * from "./crewVerbs.js";

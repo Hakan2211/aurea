@@ -3,17 +3,27 @@
  * missing scene before anything is rendered. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { lineVoice, plainTitle, shotPicture, shotVideo, spokenLines, type Episode, type Shot } from "@aurea/shared";
+import {
+  approvedWhole,
+  lineClip,
+  lineVoice,
+  madeByLine,
+  plainTitle,
+  shotPicture,
+  shotVideo,
+  spokenLines,
+  type Episode,
+  type Shot,
+} from "@aurea/shared";
 import { GhostButton, GoldButton, Modal, cx } from "@/components/ui";
 import type { EpisodeApi } from "./useEpisode";
 
-/** An unapproved video of a talking shot may hold only one of its lines, so
- * with several takes the picture and the full dialogue tell the story better. */
-const playsVideo = (shot: Shot) =>
-  !!shotVideo(shot) &&
-  (shot.status === "approved" ||
-    spokenLines(shot).length === 0 ||
-    shot.videoTakes.filter((t) => !t.preview).length === 1);
+/** One take for the whole shot. A shot with several lines plays line by line
+ * instead: each line's own clip, or the picture with its voice. */
+const playsWhole = (shot: Shot) => !!shotVideo(shot) && (approvedWhole(shot) || !madeByLine(shot));
+
+/** every second of the shot moves */
+const hasVideo = (shot: Shot) => playsWhole(shot) || (madeByLine(shot) && spokenLines(shot).every((l) => lineClip(shot, l.id)));
 
 const readingMs = (text: string) => Math.max(1300, text.length * 60);
 
@@ -39,9 +49,11 @@ export function WatchDialog({
 
   const now = shots[at];
   const shot = now?.shot;
-  const asVideo = !!shot && playsVideo(shot);
-  const lines = shot && !asVideo ? spokenLines(shot) : [];
+  const whole = !!shot && playsWhole(shot);
+  const lines = shot && !whole ? spokenLines(shot) : [];
   const line = lines[lineAt];
+  const clip = !shot ? undefined : whole ? shotVideo(shot) : line && madeByLine(shot) ? lineClip(shot, line.id) : undefined;
+  const asVideo = !!clip;
   const recording = shot && line ? lineVoice(shot, line.id) : undefined;
   const voiceUrl = ep.url(recording?.asset);
 
@@ -75,7 +87,7 @@ export function WatchDialog({
     if (!el) return;
     if (playing) void el.play().catch(() => undefined);
     else el.pause();
-  }, [playing, asVideo, at, lineAt, voiceUrl]);
+  }, [playing, asVideo, at, lineAt, voiceUrl, clip?.id]);
 
   if (!shot) return null;
   const who = ep.bible.bible.characters.find((c) => c.id === line?.character)?.name;
@@ -86,9 +98,9 @@ export function WatchDialog({
       <div className="relative aspect-video w-full overflow-hidden bg-black">
         {asVideo ? (
           <video
-            key={shot.id}
+            key={clip.id}
             ref={video}
-            src={ep.url(shotVideo(shot)!.asset)}
+            src={ep.url(clip.asset)}
             poster={ep.url(picture?.asset)}
             onEnded={onward}
             onError={onward}
@@ -101,7 +113,7 @@ export function WatchDialog({
             {plainTitle(shot.title)}
           </div>
         )}
-        {voiceUrl && <audio key={line!.id} ref={audio} src={voiceUrl} onEnded={onward} onError={onward} />}
+        {voiceUrl && !asVideo && <audio key={line!.id} ref={audio} src={voiceUrl} onEnded={onward} onError={onward} />}
         {!asVideo && !shot.textCard && (
           <span className="absolute left-3 top-3 rounded-md bg-black/65 px-2.5 py-1 text-xs text-cream">
             {picture ? "Picture only, no video yet" : "No picture yet"}
@@ -126,7 +138,7 @@ export function WatchDialog({
             <span
               className={cx(
                 "block h-full rounded-sm group-hover:brightness-150",
-                i === at ? "bg-cream" : shotVideo(x) ? "bg-sage/70" : shotPicture(x) ? "bg-gold/50" : "bg-cream/15",
+                i === at ? "bg-cream" : hasVideo(x) ? "bg-sage/70" : shotPicture(x) ? "bg-gold/50" : "bg-cream/15",
               )}
             />
           </button>

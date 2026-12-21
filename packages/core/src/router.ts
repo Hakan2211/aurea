@@ -597,7 +597,11 @@ export const appRouter = router({
         if (!fs.existsSync(file)) {
           throw new TRPCError({ code: "BAD_REQUEST", message: `take not found: ${input.source}` });
         }
-        const board = input.shotId ? { board: { shotId: input.shotId } } : {};
+        // a finished clip is still the clip of its line
+        const lineId = input.shotId
+          ? ctx.studio.getShotContext(input.project, input.shotId).shot.videoTakes.find((t) => t.asset === input.source)?.lineId
+          : undefined;
+        const board = input.shotId ? { board: { shotId: input.shotId, ...(lineId ? { lineId } : {}) } } : {};
         try {
           if (input.mode === "refine") {
             const draft = meta?.draftLatents;
@@ -1068,11 +1072,11 @@ Never include: ${negative}` : "");
           if (take.preview) {
             return { shot, take, production, clip: null, timeline: ctx.timelines.get(input.project) };
           }
-          const { clip } = await ctx.timelines.addClip(input.project, {
-            asset: take.asset,
-            track: "video",
-            label: shot.title || shot.id,
-          });
+          /* one line of several approved: the shot isn't cut until all are */
+          if (shot.status !== "approved") {
+            return { shot, take, production, clip: null, timeline: ctx.timelines.get(input.project) };
+          }
+          const { clip } = await ctx.timelines.layShot(input.project, shot);
           /* …then re-lay the base track in the production's own order. The
            * desk approves in review order, which is not script order, and a
            * cut assembled in approve order was wrong silently (defect #10). */
@@ -1098,7 +1102,7 @@ Never include: ${negative}` : "");
             : (shot.videoTakes.find((t) => t.id === shot.selectedTake) ?? shot.videoTakes.at(-1));
           if (!take) throw new Error(input.takeId ? `unknown take "${input.takeId}"` : "no rendered takes to verify");
           /* intent as it composes today — placed lines mean silence is a failure */
-          const composed = await composeShotFromBoard(ctx, { project: input.project, shotId: input.shotId }).catch(() => null);
+          const composed = await composeShotFromBoard(ctx, { project: input.project, shotId: input.shotId, lineId: take.lineId }).catch(() => null);
           const expectAudio = composed ? composed.director.audio.length > 0 || composed.director.inpaintAudio : false;
           const result = await verifyDeliveredTake(ctx, input.project, input.shotId, take.id, {
             expectAudio,
@@ -1139,7 +1143,7 @@ Never include: ${negative}` : "");
           }
           let noted: { shot: Shot; production: Production } | undefined;
           for (const phrase of directionPhrases(fix, note)) {
-            noted = ctx.studio.addTakeNote(input.project, input.shotId, phrase);
+            noted = ctx.studio.addTakeNote(input.project, input.shotId, phrase, input.lineId);
           }
           if (!noted) throw new Error("a retake needs a direction: a note, a fix, or both");
           const { shot, production } = noted;
@@ -1308,7 +1312,7 @@ Never include: ${negative}` : "");
             ...(input.resolution ? { resolution: input.resolution } : {}),
             ...(preview ?? {}),
             seed,
-            board: { shotId: input.shotId, ...(preview ? { preview: true } : {}) },
+            board: { shotId: input.shotId, ...composed.videoInput.board, ...(preview ? { preview: true } : {}) },
           };
           return {
             job: generate(ctx, payload, input.project),

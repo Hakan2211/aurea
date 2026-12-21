@@ -113,7 +113,7 @@ export function composeIa2vShot(
     .map((l) => l.text.trim())
     .join(" ");
   if (action) sentences.push(period(action));
-  else if (planned.length && (planned[0]?.atSec ?? 0) > 0.05 && cast.length) {
+  else if (planned.some((p) => !p.off) && (planned[0]?.atSec ?? 0) >= 0.5 && cast.length) {
     /* NAMES only. The full identity anchor belongs in the beat that carries a
      * line — that is what localises lip-sync — but repeating a head-to-toe
      * wardrobe clause here is the very thing that beats the start frame. */

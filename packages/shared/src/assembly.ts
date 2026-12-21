@@ -15,6 +15,7 @@
  * the takes are in, for gate 2. "cut" only lays takes a human has APPROVED.
  * Nothing here approves anything. */
 
+import { cutTakes, spokenLines } from "./clips.js";
 import { z } from "zod";
 import { resolveKeyframeRefs } from "./storyboard.js";
 import type { Bible, ImageAspect, Job, Scene, Shot, VideoPreset } from "./index.js";
@@ -100,10 +101,6 @@ export const ASSEMBLY_LANES = {
  * 4 min with 2 refs, 8½–10+ min with 3 (≈5 min average). These are
  * for the confirm dialog, not a promise. */
 const EST = { ttsLine: 20, board: 300, ltxPerSec: 32, h3PerSec: 37, defaultRenderSec: 6 };
-
-export function spokenLines(shot: Shot) {
-  return shot.scriptLines.filter((l) => !!l.character && !!l.text.trim());
-}
 
 /** lane by who speaks: nobody → B-roll, one voice → interview single, a
  * conversation → room coverage */
@@ -252,10 +249,10 @@ export function planSceneAssembly(input: AssemblyPlanInput): AssemblyPlan {
 
     /* ---- cut: approved takes only (gate 2 is a human's) ---- */
     if (reach >= 2) {
-      const take = shot.status === "approved" ? shot.videoTakes.find((t) => t.id === shot.selectedTake) : undefined;
+      const takes = cutTakes(shot);
       const cutStep = { ...base, id: `cut:${shot.id}`, kind: "cut" as const };
-      if (take && onTimeline.has(take.asset)) steps.push({ ...cutStep, status: "done" });
-      else if (take) steps.push({ ...cutStep, status: "todo" });
+      if (takes.length && takes.every((t) => onTimeline.has(t.asset))) steps.push({ ...cutStep, status: "done" });
+      else if (takes.length) steps.push({ ...cutStep, status: "todo" });
       else steps.push({ ...cutStep, status: "blocked", reason: "awaiting your verdict — approve a take on the Desk" });
     }
   }

@@ -213,7 +213,7 @@ function harness(sceneInit: Scene, failBoardFor: string[] = []) {
     },
     timelines: {
       get: () => ({ tracks: [{ kind: "video", clips: [] }] }) as never,
-      addClip: async () => ({}) as never,
+      layShot: async () => ({}) as never,
       orderVideoTrack: () => ({}) as never,
     },
     presets: () => presets,

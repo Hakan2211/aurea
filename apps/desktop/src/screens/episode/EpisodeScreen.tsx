@@ -248,7 +248,7 @@ export function EpisodeScreen() {
               text={waiting.length ? "Look at each one, then approve it or say what to change." : "New work shows up here when it is ready."}
               action={waiting.length > 0 && <GoldButton onClick={() => openShot(waiting[0]!.shot.id, true)}>Look at them</GoldButton>}
             />
-            <NextCard step={step.id} all={all} onBatch={setBatch} onEdit={() => navigate("/edit/timeline")} />
+            <NextCard step={step.id} all={all} ep={ep} onBatch={setBatch} onEdit={() => navigate("/edit/timeline")} />
           </div>
         )}
 
@@ -375,16 +375,19 @@ function Card({ title, text, action }: { title: string; text: string; action: Re
   );
 }
 
+const duration = (minutes: number) => (minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 60)} hours`);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function NextCard({
   step,
   all,
+  ep,
   onBatch,
   onEdit,
 }: {
   step: StepId;
   all: Placed[];
+  ep: EpisodeApi;
   onBatch: (b: Batch) => void;
   onEdit: () => void;
 }) {
@@ -415,11 +418,11 @@ function NextCard({
     );
   }
   if (step === "video") {
-    const n = all.filter((p) => p.state.todo === "video" && !p.state.making).length;
+    const n = all.reduce((sum, p) => sum + ep.clipsToMake(p.shot).length, 0);
     return n ? (
       <Card
-        title={`Next: ${plural(n, "video")} to make`}
-        text={busy ?? "Everything they need is approved."}
+        title={`Next: ${plural(n, "video clip")} to make`}
+        text={busy ?? "One clip for each spoken line. Everything they need is approved."}
         action={<GhostButton onClick={() => onBatch("video")}>Make them</GhostButton>}
       />
     ) : (
@@ -432,21 +435,26 @@ function NextCard({
 /** says what a batch costs and does before anything starts */
 function BatchDialog({ kind, all, ep, onClose }: { kind: Batch; all: Placed[]; ep: EpisodeApi; onClose: () => void }) {
   const action = useAction();
+  const scenes = [...new Set(all.map((p) => p.scene))];
   const todo = all.filter((p) =>
     kind === "voices"
       ? !p.shot.textCard && p.state.making !== "voice" && missingVoices(p.shot).length > 0
-      : p.state.todo === kind && !p.state.making,
+      : kind === "video"
+        ? ep.clipsToMake(p.shot).length > 0
+        : p.state.todo === kind && !p.state.making,
   );
+  const clips = kind === "video" ? todo.flatMap((p) => ep.clipsToMake(p.shot).map((lineId) => ({ shot: p.shot, scene: p.scene, lineId }))) : [];
+  const [sceneId, setSceneId] = useState("");
+  const chosen = clips.filter((c) => !sceneId || c.scene.id === sceneId);
   const costs = todo.map((p) => pictureCost(p.shot, p.scene, ep.bible.bible));
   const paid = costs.filter((c) => c > 0);
   const free = costs.length - paid.length;
   const lines = todo.reduce((n, p) => n + missingVoices(p.shot).length, 0);
-  const long = todo.filter((p) => spokenLines(p.shot).length > 1).length;
 
   const title = {
     picture: `Make ${plural(todo.length, "picture")}?`,
     voices: `Record ${plural(lines, "line")}?`,
-    video: `Make ${plural(todo.length, "video")}?`,
+    video: `Make ${plural(chosen.length, "video clip")}?`,
   }[kind];
 
   const start = () =>
@@ -458,7 +466,8 @@ function BatchDialog({ kind, all, ep, onClose }: { kind: Batch; all: Placed[]; e
         return;
       }
       // one after another, so a refusal stops the rest instead of repeating
-      for (const p of todo) await (kind === "picture" ? ep.makePicture(p.shot) : ep.makeVideo(p.shot));
+      if (kind === "video") for (const c of chosen) await ep.makeVideo(c.shot, c.lineId);
+      else for (const p of todo) await ep.makePicture(p.shot);
     }, onClose);
 
   return (
@@ -479,12 +488,19 @@ function BatchDialog({ kind, all, ep, onClose }: { kind: Batch; all: Placed[]; e
         {kind === "voices" && <p>All recorded on this computer, free. You can listen to each line as it arrives.</p>}
         {kind === "video" && (
           <>
-            <p>All made on this computer, free. Each one takes several minutes.</p>
-            {long > 0 && (
-              <p className="text-fog">
-                {plural(long, "shot")} {long === 1 ? "has" : "have"} more than one line. Watch the lips there: after the first line they sometimes stay closed.
-              </p>
-            )}
+            <p>All made on this computer, free. About 3 minutes each, so roughly {duration(chosen.length * 3)} together.</p>
+            <label className="flex items-center gap-3">
+              Which part?
+              <SelectBox value={sceneId} onChange={(e) => setSceneId(e.target.value)} title="Which part" className={cx(selectInput, "flex-1")}>
+                <option value="">The whole episode ({clips.length})</option>
+                {[...new Set(clips.map((c) => c.scene))].map((scene) => (
+                  <option key={scene.id} value={scene.id}>
+                    {`Scene ${scenes.indexOf(scene) + 1} (${clips.filter((c) => c.scene === scene).length})`}
+                  </option>
+                ))}
+              </SelectBox>
+            </label>
+            <p className="text-fog">You can look at each clip as soon as it is ready, while the others are still being made.</p>
           </>
         )}
         {action.error && (
@@ -493,7 +509,7 @@ function BatchDialog({ kind, all, ep, onClose }: { kind: Batch; all: Placed[]; e
           </p>
         )}
         <div className="flex gap-2.5 pt-1">
-          <GoldButton onClick={start} disabled={action.busy || !todo.length}>
+          <GoldButton onClick={start} disabled={action.busy || !(kind === "video" ? chosen.length : todo.length)}>
             {action.busy ? "Starting" : kind === "voices" ? "Record them" : "Make them"}
           </GoldButton>
           <GhostButton onClick={onClose}>Not now</GhostButton>

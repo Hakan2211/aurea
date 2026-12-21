@@ -20,7 +20,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
+  ASSEMBLY_LANES,
   applyCraftRules,
+  shotForLine,
   cameraMoveToLora,
   composeH3Shot,
   shotLocation,
@@ -130,7 +132,30 @@ export async function composeShotFromBoard(
   deps: ShotComposeDeps,
   input: ShotCompose,
 ): Promise<ComposedShotResult> {
-  const { shot, scene } = deps.studio.getShotContext(input.project, input.shotId);
+  const { lineId } = input;
+  // a clip of one line is a single, whatever lane the whole shot would take
+  const composed = await composeWhole(deps, lineId ? { ...input, preset: input.preset ?? ASSEMBLY_LANES.single } : input);
+  const { videoInput } = composed;
+  if (input.fast !== undefined) videoInput.fast = input.fast;
+  if (lineId) {
+    videoInput.board = { shotId: input.shotId, lineId };
+    /* Ending on the still it started from keeps the props in the room and lets
+     * the next line's clip cut in without a jump. Not when somebody walks. */
+    const { shot } = deps.studio.getShotContext(input.project, input.shotId);
+    const moves = shotForLine(shot, lineId).scriptLines.some((l) => !l.character && l.text.trim());
+    const move = shot.camera.move;
+    if (videoInput.engine === "ltx25" && !moves && (!move || move === "static")) videoInput.endFrame = videoInput.startFrame;
+  }
+  return composed;
+}
+
+/** cut close: the recordings bring half a second of breath themselves */
+const LINE_LEAD_IN = 0.3;
+
+async function composeWhole(deps: ShotComposeDeps, input: ShotCompose): Promise<ComposedShotResult> {
+  const context = deps.studio.getShotContext(input.project, input.shotId);
+  const { scene } = context;
+  const shot = input.lineId ? shotForLine(context.shot, input.lineId) : context.shot;
   const bible = deps.studio.getBible(input.project);
   const dataRoot = deps.settings.get().storage.dataRoot;
   const notes: string[] = [];
@@ -312,7 +337,13 @@ export async function composeShotFromBoard(
         `Length follows the recorded audio, not the lane's ${preset.payload.durationSec}s — pass durationSec to hold the shot longer.`,
       );
     }
-    const single = composeIa2vShot(shot, scene, bible, { durationSec: singleDuration, takes, camera });
+    const single = composeIa2vShot(shot, scene, bible, {
+      durationSec: singleDuration,
+      takes,
+      camera,
+      leadInSec: input.leadInSec ?? (input.lineId ? LINE_LEAD_IN : undefined),
+      gapSec: input.gapSec,
+    });
     const placed = single.planned
       .filter((p) => p.takeIndex !== -1)
       .map((p) => ({ take: takes[p.takeIndex].take, atSec: p.atSec }));

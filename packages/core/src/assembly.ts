@@ -44,7 +44,7 @@ export interface AssemblyVerbs {
 export interface AssemblyDeps {
   engine: Pick<JobEngine, "snapshot" | "tagBatch" | "cancel" | "get">;
   studio: Pick<StudioStore, "getScene" | "getBible" | "approvedTakeAssets" | "getShotContext">;
-  timelines: Pick<TimelineStore, "get" | "addClip" | "orderVideoTrack">;
+  timelines: Pick<TimelineStore, "get" | "layShot" | "orderVideoTrack">;
   presets: (project: string) => VideoPreset[];
   /** the verbs bound to an in-process caller — server.ts supplies it, since
    * the router can't name its own caller type from inside itself */
@@ -220,8 +220,7 @@ export class AssemblyRunner extends EventEmitter {
     for (const step of cuts.filter((s) => s.status === "todo")) {
       try {
         const { shot } = this.deps.studio.getShotContext(project, step.shotId);
-        const take = shot.videoTakes.find((t) => t.id === shot.selectedTake)!;
-        await this.deps.timelines.addClip(project, { asset: take.asset, track: "video", label: shot.title || shot.id });
+        await this.deps.timelines.layShot(project, shot);
         step.status = "completed";
       } catch (err) {
         this.fail(step, err);
