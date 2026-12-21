@@ -57,7 +57,9 @@ export function MidjourneyScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
         {desk.error && (
           <p role="alert" className="mb-3 rounded-lg border border-red-400/20 bg-red-400/5 px-3 py-2 text-sm text-red-200">
-            {desk.error}
+            {desk.oldCore
+              ? "Aurea is connected to a core that was started before this screen existed. Your prompts are safe. Close whatever started it (often another Claude Code window), then quit and reopen Aurea."
+              : desk.error}
           </p>
         )}
         {writing && <NewPrompt desk={desk} onClose={() => setWriting(false)} />}
@@ -70,7 +72,7 @@ export function MidjourneyScreen() {
           </ul>
         ) : (
           !writing &&
-          !desk.loading && (
+          !desk.unread && (
             <EmptyState
               icon={Sailboat}
               title={scope === "open" ? "No prompts waiting" : "Nothing picked yet"}
@@ -174,7 +176,7 @@ function BriefCard({ brief, desk }: { brief: MjBrief; desk: Desk }) {
             if (!next) setPrompt(brief.prompt);
             else if (next !== brief.prompt) desk.update(brief.id, { prompt: next });
           }}
-          rows={4}
+          rows={6}
           aria-label={`Prompt for ${brief.title}`}
           className={cx(inputCls, "w-full flex-1 resize-y text-sm leading-relaxed")}
         />
@@ -214,7 +216,7 @@ function BriefCard({ brief, desk }: { brief: MjBrief; desk: Desk }) {
         <button
           onClick={() => file.current?.click()}
           disabled={desk.busy}
-          className="flex aspect-video w-56 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-cream/15 text-xs text-fog transition hover:border-gold/45 hover:text-gold disabled:opacity-50"
+          className="flex aspect-video w-56 flex-col items-center self-start justify-center gap-1.5 rounded-lg border border-dashed border-cream/15 text-xs text-fog transition hover:border-gold/45 hover:text-gold disabled:opacity-50"
         >
           <ImagePlus size={18} />
           {desk.busy ? "Importing…" : "Drop pictures here, or choose"}

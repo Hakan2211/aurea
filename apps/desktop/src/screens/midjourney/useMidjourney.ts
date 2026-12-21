@@ -49,7 +49,10 @@ export function useMidjourney() {
 
   return {
     project,
-    loading: list.isLoading,
+    /** the prompts themselves could not be read — not the same as having none */
+    unread: !list.data,
+    /** this window is newer than the core it reconnected to */
+    oldCore: !!list.error?.message.includes('No procedure found'),
     briefs: (list.data ?? []) as MjBrief[],
     inboxDir,
     locations: locations ?? [],
