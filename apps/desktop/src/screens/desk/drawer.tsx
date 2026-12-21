@@ -9,6 +9,7 @@
  * shot.takeNotes and rides every later render's prompt, so direction
  * accumulates on the shot instead of living in your head. */
 
+import { useViewer } from "@/components/ViewerProvider";
 import { SelectBox } from "@/components/ui/SelectBox";
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -70,6 +71,7 @@ export function ShotDrawer({
   busy: number;
   onClose: () => void;
 }) {
+  const view = useViewer();
   const { shot, sceneIdx, shotIdx } = located;
   const stage = shotStage(shot);
   const takes = [...shot.videoTakes].reverse(); // newest first
@@ -413,7 +415,15 @@ export function ShotDrawer({
         ) : (
           <div>
             <div className="aspect-video w-full overflow-hidden rounded-lg border border-cream/10 bg-gradient-to-br from-[#241c10] to-[#0d0a06]">
-              {keyframe && <img src={url(keyframe)} alt="" className="h-full w-full object-cover" />}
+              {keyframe && (
+                <button
+                  onClick={() => view(url(keyframe))}
+                  title="View larger"
+                  className="block h-full w-full cursor-zoom-in"
+                >
+                  <img src={url(keyframe)} alt="" className="h-full w-full object-cover" />
+                </button>
+              )}
             </div>
             <p className="mt-1.5 text-xs text-fog">
               No takes yet

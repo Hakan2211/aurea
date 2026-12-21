@@ -10,7 +10,7 @@ import { bibleSchema, shotSchema } from "@aurea/shared";
 import type { Labs } from "./labs.js";
 import { PromptLibrary } from "./promptlib.js";
 import type { SettingsStore } from "./settings.js";
-import { composeShotFromBoard } from "./shot-director.js";
+import { composeShotFromBoard, newestPerLine } from "./shot-director.js";
 
 const OWN = "The lion lowers his eyes to the badge and goes still.";
 
@@ -48,3 +48,13 @@ for (const [name, opts] of [
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 }
+
+test("a retaken line is laid down once, with its newest take", () => {
+  const takes = [
+    { asset: "old-a.wav", lineId: "a" },
+    { asset: "old-b.wav", lineId: "b" },
+    { asset: "loose.wav" },
+    { asset: "new-a.wav", lineId: "a" },
+  ];
+  assert.deepEqual(newestPerLine(takes).map((t) => t.asset), ["old-b.wav", "loose.wav", "new-a.wav"]);
+});

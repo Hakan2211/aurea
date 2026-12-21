@@ -3,6 +3,7 @@
  * side, and the board should not pay board-width rent for a panel you open a
  * few times a scene. Esc closes; the board keeps its selection ring. */
 
+import { useViewer } from "@/components/ViewerProvider";
 import { SelectBox } from "@/components/ui/SelectBox";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
@@ -39,6 +40,7 @@ export function ShotInspector({
   board: ReturnType<typeof useStoryboard>;
   close: () => void;
 }) {
+  const view = useViewer();
   const composed = useMemo(
     () => composeKeyframePrompt(shot, scene, bible.bible),
     [shot, scene, bible.bible],
@@ -153,7 +155,13 @@ export function ShotInspector({
         <div className="overflow-hidden rounded-xl border hairline">
           <div className="relative aspect-video w-full bg-gradient-to-br from-[#241c10] to-[#0d0a06]">
             {previewUrl ? (
-              <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+              <button
+                onClick={() => view(previewUrl, shot.keyframes.map((k) => bible.refUrl(k.asset)))}
+                title="View larger"
+                className="block h-full w-full cursor-zoom-in"
+              >
+                <img src={previewUrl} alt="" className="h-full w-full object-cover" />
+              </button>
             ) : (
               <div className="flex h-full items-center justify-center px-4 text-center text-2xs leading-relaxed text-fog">
                 No keyframes yet — generate the first takes below.

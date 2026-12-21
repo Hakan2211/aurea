@@ -1,3 +1,4 @@
+import { useViewer } from "@/components/ViewerProvider";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, ImagePlus, Plus, Sailboat, Trash2 } from "lucide-react";
 import type { MjBrief, MjKind } from "@aurea/shared";
@@ -109,6 +110,7 @@ function BriefCard({ brief, desk }: { brief: MjBrief; desk: Desk }) {
   const file = useRef<HTMLInputElement>(null);
   const place = desk.locations.find((l) => l.id === brief.locationId);
   const source = brief.source ? desk.url(brief.source) : undefined;
+  const view = useViewer();
 
   useEffect(() => setPrompt(brief.prompt), [brief.prompt]);
   useEffect(() => {
@@ -166,7 +168,9 @@ function BriefCard({ brief, desk }: { brief: MjBrief; desk: Desk }) {
 
       <div className="mt-3 flex gap-3">
         {source && (
-          <img src={source} alt="The still to edit" className="h-24 rounded-lg object-cover" />
+          <button onClick={() => view(source)} title="View larger" className="shrink-0 cursor-zoom-in">
+            <img src={source} alt="The still to edit" className="h-24 rounded-lg object-cover" />
+          </button>
         )}
         <textarea
           value={prompt}
@@ -191,7 +195,17 @@ function BriefCard({ brief, desk }: { brief: MjBrief; desk: Desk }) {
             <figure key={rel} className="w-56">
               <div className={cx("aspect-video overflow-hidden rounded-lg border-2", won ? "border-gold" : "border-transparent")}>
                 {url ? (
-                  <img src={url} alt={`Result for ${brief.title}`} className="h-full w-full object-cover" />
+                  <button
+                    onClick={() => view(url, brief.results.map(desk.url))}
+                    title="View larger"
+                    className="block h-full w-full cursor-zoom-in"
+                  >
+                    <img
+                      src={url}
+                      alt={`Result for ${brief.title}`}
+                      className="h-full w-full object-cover transition hover:brightness-110"
+                    />
+                  </button>
                 ) : (
                   <div className="grid h-full place-items-center bg-cream/5 text-xs text-fog">Not in the library</div>
                 )}

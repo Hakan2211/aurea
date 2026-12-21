@@ -62,6 +62,13 @@ export interface ShotComposeDeps {
   prompts?: PromptLibrary;
 }
 
+/** A retake replaces the take before it: only the newest take of each script
+ * line is laid down. (Barney's 2026-12-21 DramaBox lines would have rendered
+ * with the older Chatterbox ones.) Takes bound to no line are all kept. */
+export function newestPerLine<T extends { lineId?: string | null }>(takes: T[]): T[] {
+  return takes.filter((t, i) => !t.lineId || !takes.slice(i + 1).some((later) => later.lineId === t.lineId));
+}
+
 /** Voice takes for a shot: the caller's list when it named one (the Director
  * has just generated them and knows which line each belongs to), otherwise the
  * shot's own voTakes in the order they were recorded. Each is measured — an
@@ -76,7 +83,7 @@ async function measureTakes(
   const list =
     asked && asked.length > 0
       ? asked.map((t) => ({ take: t.take, character: t.character ?? null, lineId: t.lineId ?? null, atSec: t.atSec }))
-      : voTakes.map((t) => ({
+      : newestPerLine(voTakes).map((t) => ({
           take: t.asset,
           character: null as string | null,
           /* a table-read take records the line it voices — that binding is

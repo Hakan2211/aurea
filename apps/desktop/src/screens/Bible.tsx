@@ -5,6 +5,7 @@
  * are debounced whole-entity upserts (timeline precedent: renderer owns edit
  * state, bible.json is the truth). */
 
+import { useViewer } from "@/components/ViewerProvider";
 import { Slider } from "@/components/ui/Slider";
 import { SelectBox } from "@/components/ui/SelectBox";
 import { useEffect, useRef, useState } from "react";
@@ -473,7 +474,8 @@ function CharacterDetail({
   bible: ReturnType<typeof useBible>;
 }) {
   const { draft, patch } = useDraft(character, bible.upsertCharacter);
-  const [zoom, setZoom] = useState<string | null>(null);
+  const view = useViewer();
+  const zoomIn = (url: string) => view(url, entries.map((e) => bible.refUrl(e.rel)));
   const [selRel, setSelRel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -588,18 +590,18 @@ function CharacterDetail({
             draft={draft}
             url={bible.refUrl(shownRel)}
             isCanon={!!shownRel && shownRel === draft.refs.keyframeRef}
-            onZoom={setZoom}
+            onZoom={zoomIn}
             onPick={pickFiles}
           />
           <div className="flex min-w-0 flex-col gap-3">
-            <TurnaroundCard draft={draft} bible={bible} onZoom={setZoom} />
+            <TurnaroundCard draft={draft} bible={bible} onZoom={zoomIn} />
             <ReferenceGrid
               draft={draft}
               bible={bible}
               entries={entries}
               selected={selected}
               onSelect={setSelRel}
-              onZoom={setZoom}
+              onZoom={zoomIn}
               onPick={pickFiles}
               setSlot={setSlot}
               detach={detach}
@@ -650,17 +652,6 @@ function CharacterDetail({
         <LoraCard draft={draft} />
       </aside>
 
-      {zoom && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-ink/90 backdrop-blur-sm"
-          onClick={() => setZoom(null)}
-        >
-          <button className="absolute right-4 top-4 text-fog transition hover:text-cream">
-            <X size={18} />
-          </button>
-          <img src={zoom} alt="" className="max-h-[92vh] max-w-[92vw] rounded-xl object-contain" />
-        </div>
-      )}
     </>
   );
 }
@@ -1401,6 +1392,7 @@ function LocationRefs({
   patch: (p: Partial<BibleLocation>) => void;
   bible: ReturnType<typeof useBible>;
 }) {
+  const view = useViewer();
   const fileInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -1462,9 +1454,17 @@ function LocationRefs({
           return (
             <div
               key={rel}
-              className="group relative h-[76px] w-[120px] shrink-0 overflow-hidden rounded-lg border hairline"
+              className="group relative h-[135px] w-[240px] shrink-0 overflow-hidden rounded-lg border hairline"
             >
-              {url && <img src={url} alt="" className="h-full w-full object-cover" />}
+              {url && (
+                <button
+                  onClick={() => view(url, draft.refs.map(bible.refUrl))}
+                  title="View larger"
+                  className="block h-full w-full cursor-zoom-in"
+                >
+                  <img src={url} alt="" className="h-full w-full object-cover" />
+                </button>
+              )}
               {i === 0 && <CanonTag className="absolute left-1 top-1" />}
               <div className="absolute inset-x-1 bottom-1 hidden justify-end gap-1 group-hover:flex">
                 {i > 0 && (
@@ -1490,7 +1490,7 @@ function LocationRefs({
         <button
           onClick={() => fileInput.current?.click()}
           title="Upload reference stills"
-          className="flex h-[76px] w-[120px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-cream/15 text-fog transition hover:border-gold/50 hover:text-gold"
+          className="flex h-[135px] w-[120px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-cream/15 text-fog transition hover:border-gold/50 hover:text-gold"
         >
           {bible.uploadingRef ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
           <span className="text-2xs">{bible.uploadingRef ? "Uploading…" : "Add stills"}</span>
@@ -1499,7 +1499,7 @@ function LocationRefs({
           onClick={() => setPicking((p) => !p)}
           title="Attach a still already generated in the Image lab"
           className={cx(
-            "flex h-[76px] w-[120px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed transition",
+            "flex h-[135px] w-[120px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed transition",
             picking
               ? "border-gold/50 text-gold"
               : "border-cream/15 text-fog hover:border-gold/50 hover:text-gold",

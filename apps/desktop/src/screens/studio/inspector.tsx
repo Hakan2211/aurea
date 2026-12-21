@@ -3,6 +3,7 @@
  * with the writers' room panel and is driven by the selection both views make,
  * so a shot picked on the kanban is the shot you edit while reading the page. */
 
+import { useViewer } from "@/components/ViewerProvider";
 import { SelectBox } from "@/components/ui/SelectBox";
 import { ChevronLeft, ChevronRight, Plus, Trash2, X } from "lucide-react";
 import type { Scene, Shot, ShotStatus } from "@aurea/shared";
@@ -34,6 +35,7 @@ export function ShotInspector({
   selectShot: (id: string) => void;
   close: () => void;
 }) {
+  const view = useViewer();
   const { draft, patch } = useDraft(shot, (next) => {
     const { id: _id, ...rest } = next;
     prod.updateShot(shot.id, rest);
@@ -104,7 +106,13 @@ export function ShotInspector({
         <div className="overflow-hidden rounded-xl border hairline">
           <div className="aspect-video w-full bg-gradient-to-br from-[#241c10] to-[#0d0a06]">
             {keyframeUrl ? (
-              <img src={keyframeUrl} alt="" className="h-full w-full object-cover" />
+              <button
+                onClick={() => view(keyframeUrl)}
+                title="View larger"
+                className="block h-full w-full cursor-zoom-in"
+              >
+                <img src={keyframeUrl} alt="" className="h-full w-full object-cover" />
+              </button>
             ) : (
               <div className="flex h-full items-center justify-center px-4 text-center text-2xs leading-relaxed text-fog">
                 Keyframe slot — board this shot from the Director to generate stills from the bible

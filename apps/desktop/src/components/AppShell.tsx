@@ -19,6 +19,7 @@ import { trpc } from "@/trpc";
 import { TopBar } from "@/components/TopBar";
 import { CommandPalette } from "@/components/CommandPalette";
 import { DirectorPanel, DirectorProvider, useDirector } from "@/components/DirectorPanel";
+import { ViewerProvider } from "@/components/ViewerProvider";
 import { lastTabKey } from "@/components/AreaLayout";
 import { ScreenErrorBoundary } from "@/components/ScreenErrorBoundary";
 
@@ -231,7 +232,9 @@ function Shell() {
         <Sidebar />
         <main className="min-w-0 flex-1 overflow-hidden">
           <ScreenErrorBoundary key={location.pathname}>
-            <Outlet />
+            <ViewerProvider>
+              <Outlet />
+            </ViewerProvider>
           </ScreenErrorBoundary>
         </main>
         <DirectorPanel />
