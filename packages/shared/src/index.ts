@@ -624,6 +624,10 @@ export const videoPayloadSchema = z.object({
     .default([]),
   /** dialogue audio as a dataRoot-relative library path (switches to ia2v lip-sync) */
   audio: z.string().optional(),
+  /** a voice from outside the picture: laid on the finished clip as its sound,
+   * never shown to the model. Given as `audio` it moves a visible mouth
+   * whatever the prompt says (Sterling spoke Grant's line, 2026-12-21). */
+  voiceOver: z.string().optional(),
   /** LTX 2.3 has no fixed clip length — the ceiling here is VRAM headroom on a
    * 24 GB card, not the model. Seedance rounds to its API's 5s/10s. */
   durationSec: z.number().min(1).max(30).default(5),

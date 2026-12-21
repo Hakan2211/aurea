@@ -1,12 +1,16 @@
 /* A shot with several lines is made, judged and cut clip by clip. */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { clipCount, clipsToMake, cutTakes, lineClip, lineTodo, composeIa2vShot, bibleSchema, productionSchema, shotForLine, shotSchema, shotTodo } from "@aurea/shared";
 import { StudioStore } from "./studio.js";
+import { expectationOf, verifyDeliveredTake } from "./take-delivery.js";
 import { TimelineStore } from "./timeline.js";
+
+const hasFfmpeg = () => spawnSync("ffmpeg", ["-version"]).status === 0;
 
 const take = (id: string, lineId?: string, over: object = {}) => ({ id, asset: `projects/p/assets/video/${id}.mp4`, lineId, ...over });
 const base = {
@@ -86,6 +90,9 @@ test("a line's clip gets its own words, directions, voice and notes", () => {
   assert.deepEqual(one.scriptLines.map((l) => l.id), ["a0", "l1"]);
   assert.deepEqual(one.takeNotes, ["he smiles"]);
   assert.deepEqual(one.voTakes.map((t) => t.id), ["v1"]);
+  const push = shotForLine(shot({ camera: { move: "push-in" } }), "l1");
+  assert.equal(push.camera.move, "static", "a clip in the middle holds still, or the cut jumps");
+  assert.equal(shotForLine(shot({ camera: { move: "push-in" } }), "l2").camera.move, "push-in");
   const two = shotForLine(get(), "l2");
   assert.deepEqual(two.scriptLines.map((l) => l.id), ["a1", "l2", "a2"]);
   assert.deepEqual(two.takeNotes, []);
@@ -136,4 +143,19 @@ test("a voice from the next room moves nobody's lips", () => {
   const heard = composeIa2vShot(shotForLine(close, "l1"), undefined, bibleSchema.parse({ characters: faces })).prompt;
   assert.match(heard, /^Bruno.* listens to a voice/);
   assert.doesNotMatch(heard, /Milo|Grant/);
+});
+
+test("an off-screen voice is the clip's sound, laid on after the picture is made", { skip: hasFfmpeg() ? false : "no ffmpeg" }, async () => {
+  const { store, settings, tmp, get } = makeStore({ videoTakes: [take("t2", "l2")] });
+  const dir = path.join(tmp, "projects/p/assets/video");
+  fs.mkdirSync(dir, { recursive: true });
+  const ff = (...a: string[]) => assert.equal(spawnSync("ffmpeg", ["-v", "error", "-y", ...a]).status, 0);
+  ff("-f", "lavfi", "-i", "testsrc=s=64x64:d=2:r=24", "-f", "lavfi", "-i", "anullsrc=r=48000", "-shortest", "-pix_fmt", "yuv420p", path.join(dir, "t2.mp4"));
+  ff("-f", "lavfi", "-i", "sine=d=1", path.join(tmp, "bed.wav"));
+  const expect = expectationOf({ voiceOver: "bed.wav", durationSec: 2, board: {} });
+  const r = await verifyDeliveredTake({ studio: store, settings }, "p", "sh1", "t2", expect);
+  assert.deepEqual(r.verify.reasons, []);
+  assert.equal(r.verify.status, "ok", "silence would be broken here, so the voice is really on it");
+  assert.equal(get().videoTakes[0]!.asset, "projects/p/assets/video/t2.voice.mp4");
+  assert.ok(Math.abs((r.verify.measuredDurationSec ?? 0) - 2) < 0.15, "the short voice does not cut the picture");
 });

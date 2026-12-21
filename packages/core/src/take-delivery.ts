@@ -15,7 +15,7 @@ import path from "node:path";
 import type { TakeVerify } from "@aurea/shared";
 import type { SettingsStore } from "./settings.js";
 import type { StudioStore } from "./studio.js";
-import { bedRoomTone, judgeTake, measureTake, verifyRecord, type TakeExpectation } from "./take-verify.js";
+import { bedRoomTone, judgeTake, layVoiceOver, measureTake, verifyRecord, type TakeExpectation } from "./take-verify.js";
 
 export interface TakeDeliveryDeps {
   studio: StudioStore;
@@ -42,7 +42,7 @@ export async function verifyDeliveredTake(
   const dataRoot = deps.settings.get().storage.dataRoot;
   const notes: string[] = [];
   let asset = take.asset;
-  const file = path.join(dataRoot, asset);
+  let file = path.join(dataRoot, asset);
   if (!fs.existsSync(file)) {
     const verify: TakeVerify = {
       status: "broken",
@@ -51,6 +51,19 @@ export async function verifyDeliveredTake(
     };
     deps.studio.recordTakeVerify(project, shotId, takeId, verify);
     return { verify, asset, notes };
+  }
+
+  if (expect.voiceOver) {
+    try {
+      file = await layVoiceOver(file, path.join(dataRoot, expect.voiceOver));
+      asset = path.relative(dataRoot, file).split(path.sep).join("/");
+      notes.push("the off-screen voice is laid on the clip");
+    } catch (err) {
+      const reason = `the off-screen voice could not be laid on: ${String((err as Error).message)}`;
+      const verify: TakeVerify = { status: "broken", reasons: [reason], checkedAt: new Date().toISOString() };
+      deps.studio.recordTakeVerify(project, shotId, takeId, verify);
+      return { verify, asset, notes };
+    }
   }
 
   const m = await measureTake(file);
@@ -93,13 +106,15 @@ export async function verifyDeliveredTake(
 /** what the render was asked for, read off the video job payload */
 export function expectationOf(payload: {
   audio?: string;
+  voiceOver?: string;
   director?: { audio?: unknown[]; inpaintAudio?: boolean };
   durationSec?: number;
   board?: { preview?: boolean };
 }): TakeExpectation {
   return {
-    expectAudio: !!payload.audio || (payload.director?.audio?.length ?? 0) > 0 || !!payload.director?.inpaintAudio,
+    expectAudio: !!payload.audio || !!payload.voiceOver || (payload.director?.audio?.length ?? 0) > 0 || !!payload.director?.inpaintAudio,
     requestedDurationSec: payload.durationSec ?? null,
     preview: !!payload.board?.preview,
+    voiceOver: payload.board?.preview ? undefined : payload.voiceOver,
   };
 }

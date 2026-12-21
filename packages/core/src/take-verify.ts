@@ -110,6 +110,8 @@ export interface TakeExpectation {
   requestedDurationSec?: number | null;
   /** a preview (P5): judged the same way, never bedded with room tone */
   preview?: boolean;
+  /** library path of a voice from outside the picture, still to be laid on */
+  voiceOver?: string;
 }
 
 export interface TakeJudgement {
@@ -186,6 +188,25 @@ export async function bedRoomTone(takeFile: string, bedFile: string, levelDb = R
     out,
   ]);
   if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error("room-tone bed produced no file");
+  return out;
+}
+
+/** Give a finished clip its off-screen voice: the voice replaces whatever the
+ * model made up, the picture is copied. A sibling file, like room tone. */
+export async function layVoiceOver(takeFile: string, voiceFile: string): Promise<string> {
+  const ext = path.extname(takeFile);
+  const out = path.join(path.dirname(takeFile), `${path.basename(takeFile, ext)}.voice${ext}`);
+  await run("ffmpeg", [
+    "-nostats", "-y",
+    "-i", takeFile,
+    "-i", voiceFile,
+    "-filter_complex", "[1:a]apad[a]",
+    "-map", "0:v:0", "-map", "[a]",
+    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+    "-shortest",
+    out,
+  ]);
+  if (!fs.existsSync(out) || fs.statSync(out).size === 0) throw new Error("the off-screen voice produced no file");
   return out;
 }
 

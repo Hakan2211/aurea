@@ -22,7 +22,9 @@ import path from "node:path";
 import {
   ASSEMBLY_LANES,
   applyCraftRules,
+  isOffscreen,
   shotForLine,
+  spokenLines,
   cameraMoveToLora,
   composeH3Shot,
   shotLocation,
@@ -140,11 +142,20 @@ export async function composeShotFromBoard(
   if (lineId) {
     videoInput.board = { shotId: input.shotId, lineId };
     /* Ending on the still it started from keeps the props in the room and lets
-     * the next line's clip cut in without a jump. Not when somebody walks. */
-    const { shot } = deps.studio.getShotContext(input.project, input.shotId);
-    const moves = shotForLine(shot, lineId).scriptLines.some((l) => !l.character && l.text.trim());
-    const move = shot.camera.move;
-    if (videoInput.engine === "ltx25" && !moves && (!move || move === "static")) videoInput.endFrame = videoInput.startFrame;
+     * the next line's clip cut in without a jump. The last clip is free to end
+     * somewhere else, when the camera moves or somebody leaves. */
+    const whole = deps.studio.getShotContext(input.project, input.shotId).shot;
+    const shot = shotForLine(whole, lineId);
+    const isLast = spokenLines(whole).at(-1)?.id === lineId;
+    const moves = shot.scriptLines.some((l) => !l.character && l.text.trim());
+    const still = !shot.camera.move || shot.camera.move === "static";
+    if (videoInput.engine === "ltx25") {
+      if (still && !(isLast && moves)) videoInput.endFrame = videoInput.startFrame;
+      if (videoInput.audio && shot.scriptLines.some((l) => l.id === lineId && isOffscreen(l))) {
+        videoInput.voiceOver = videoInput.audio;
+        videoInput.audio = undefined;
+      }
+    }
   }
   return composed;
 }

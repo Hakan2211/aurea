@@ -72,6 +72,9 @@ export function shotForLine(shot: Shot, lineId: string): Shot {
   const seen = shot.characters.filter((id) => !outside(id));
   return {
     ...shot,
+    /* Every clip of a shot starts on the same picture, so a camera that moves
+     * in jumps back at each cut. Only the last clip keeps the shot's move. */
+    camera: last ? shot.camera : { ...shot.camera, move: "static" },
     scriptLines: shot.scriptLines.slice(from, last ? undefined : at + 1),
     voTakes: shot.voTakes.filter((t) => t.lineId === lineId),
     takeNotes: [...shot.takeNotes, ...(line.clipNotes ?? [])],
