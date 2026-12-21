@@ -197,7 +197,11 @@ export class InboxWatcher {
   /** the last few imports, newest first, for anyone who asks */
   readonly recent: InboxImport[] = [];
 
-  constructor(private projects: ProjectStore) {}
+  constructor(
+    private projects: ProjectStore,
+    /** told about every arrival, once it is in the library */
+    private onImport?: (i: InboxImport) => void,
+  ) {}
 
   static dirFor(projects: ProjectStore, projectId: string): string {
     return path.join(projects.dir(projectId), "inbox");
@@ -294,6 +298,12 @@ export class InboxWatcher {
       };
       this.recent.unshift(result);
       this.recent.length = Math.min(this.recent.length, 50);
+      try {
+        this.onImport?.(result);
+      } catch (err) {
+        // the picture is safely in the library; only the filing failed
+        console.error("inbox: could not file import:", err);
+      }
       return result;
     } catch (err) {
       try {

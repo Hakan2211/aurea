@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   bibleCharacterSchema,
   bibleLocationSchema,
+  mjBriefInputSchema,
   directorSpecSchema,
   episodePatchSchema,
   imageDeckGenerateSchema,
@@ -352,6 +353,37 @@ export function buildTools(api: StudiodApi): AureaTool[] {
       handler: async ({ project, ...payload }) => {
         await requireProject(project);
         return json(await api.labs.image.generate.mutate({ ...payload, project }));
+      },
+    }),
+
+    defineTool({
+      name: "midjourney_add",
+      title: "Put prompts on the Midjourney desk",
+      description:
+        "Deliver Midjourney prompts to the user. Midjourney has no API: the user copies each prompt from " +
+        "Create → Midjourney, runs it on midjourney.com, and drops the picks on its card (or in the project " +
+        "inbox, where they file themselves by prompt). Use it for creative and artistic stills — environments " +
+        "and set plates first, then look-dev, posters and artistic edits. `prompt` is the whole line to paste, " +
+        "parameters included (--ar 16:9 for plates). Set locationId (bible_get) on an environment: the still " +
+        "the user picks becomes that location's set plate. For kind 'edit' name the still in `source`. " +
+        "Generates nothing and costs nothing.",
+      schema: { project: z.string().default("playground"), briefs: z.array(mjBriefInputSchema).min(1).max(40) },
+      handler: async ({ project, briefs }) => {
+        await requireProject(project);
+        return json(await api.midjourney.add.mutate({ project, briefs }));
+      },
+    }),
+
+    defineTool({
+      name: "midjourney_list",
+      title: "Read the Midjourney desk",
+      description:
+        "Every Midjourney prompt of a project with the stills that came back (`results`) and the one the user " +
+        "`picked`. Check it before writing new prompts, and to see whether a plate has arrived.",
+      schema: { project: z.string().default("playground") },
+      handler: async ({ project }) => {
+        await requireProject(project);
+        return json(await api.midjourney.list.query({ project }));
       },
     }),
 

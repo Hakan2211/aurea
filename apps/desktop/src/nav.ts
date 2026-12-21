@@ -57,6 +57,7 @@ export const AREAS: Area[] = [
     path: "/create",
     tabs: [
       { key: "image", label: "Image", hint: "Stills, characters, keyframes" },
+      { key: "midjourney", label: "Midjourney", hint: "Prompts to paste, and the stills they came back as" },
       { key: "video", label: "Video", hint: "Animate a frame or a prompt" },
       { key: "voice", label: "Voice", hint: "Lines in a cast voice" },
       { key: "music", label: "Music", hint: "Beds, stings and themes" },

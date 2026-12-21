@@ -13,6 +13,7 @@ import type { PromptLibrary } from "./promptlib.js";
 import type { AbStore } from "./ab.js";
 import type { CoverageStore } from "./coverage.js";
 import type { InboxWatcher } from "./inbox.js";
+import type { MidjourneyStore } from "./midjourney.js";
 import type { AssemblyRunner } from "./assembly.js";
 import type { LlmServer } from "./llm/server.js";
 
@@ -37,6 +38,8 @@ export interface Context {
   /** the per-project image inbox (Midjourney / GPT / Krea drops); absent in
    * test contexts, which never start one */
   inbox?: InboxWatcher;
+  /** the Midjourney prompt desk; absent in test contexts */
+  midjourney?: MidjourneyStore;
   /** scene-assembly batches (N1.1); absent in test contexts that don't need one */
   assembly?: AssemblyRunner;
   /** the local llama-server (Write lab, local prompt enhance); absent in tests */

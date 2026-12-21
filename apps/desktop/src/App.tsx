@@ -8,6 +8,7 @@ import { Formats } from "@/screens/Formats";
 import { HomeScreen } from "@/screens/Home";
 import { ImageLab } from "@/screens/ImageLab";
 import { JobCenter } from "@/screens/JobCenter";
+import { MidjourneyScreen } from "@/screens/Midjourney";
 import { MusicLab } from "@/screens/MusicLab";
 import { SfxLab } from "@/screens/SfxLab";
 import { WriteLab } from "@/screens/WriteLab";
@@ -26,7 +27,7 @@ import { AREAS, LEGACY_ROUTES, type AreaKey } from "@/nav";
  * Route map since the 2026-11 simplification (docs/UI-SIMPLIFY-PLAN.md):
  *   /                 Home
  *   /story/:tab       board · script · episodes(/:episodeId) · cast
- *   /create/:tab      image · video · voice · music · 3d
+ *   /create/:tab      image · midjourney · video · voice · music · 3d
  *   /edit/:tab        timeline · formats
  *   /assets /jobs /settings   utilities
  * Every older route redirects (LEGACY_ROUTES), carrying router state along so
@@ -71,6 +72,7 @@ export function App() {
           <Route path="create" element={<AreaLayout area="create" />}>
             <Route index element={<AreaIndex area="create" />} />
             <Route path="image" element={<ImageLab />} />
+            <Route path="midjourney" element={<MidjourneyScreen />} />
             <Route path="video" element={<VideoLab />} />
             <Route path="voice" element={<VoiceLab />} />
             <Route path="music" element={<MusicLab />} />

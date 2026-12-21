@@ -1609,6 +1609,46 @@ export const assetMetaSchema = z.object({
 });
 export type AssetMeta = z.infer<typeof assetMetaSchema>;
 
+/* ---------- Midjourney prompt desk ----------
+ * Midjourney has no API: a brief is a prompt written here, pasted there, and
+ * answered through the project inbox. */
+export const mjKindSchema = z.enum(["environment", "look", "poster", "edit"]);
+export type MjKind = z.infer<typeof mjKindSchema>;
+
+export const mjBriefInputSchema = z.object({
+  title: z.string().min(1),
+  /** the whole line to paste, parameters included */
+  prompt: z.string().min(1),
+  kind: mjKindSchema.default("environment"),
+  /** what it is for, or how to use it (which image to attach for an edit) */
+  notes: z.string().default(""),
+  /** the bible location a winning still becomes the set plate of */
+  locationId: z.string().nullable().default(null),
+  /** library relPath of the still an edit starts from */
+  source: z.string().nullable().default(null),
+});
+export type MjBriefInput = z.input<typeof mjBriefInputSchema>;
+
+export const mjBriefSchema = mjBriefInputSchema.extend({
+  id: z.string(),
+  createdAt: z.string(),
+  /** library relPaths of the pictures that came back, newest first */
+  results: z.array(z.string()).default([]),
+  picked: z.string().nullable().default(null),
+});
+export type MjBrief = z.infer<typeof mjBriefSchema>;
+
+/** no defaults here: an omitted field must stay as it was */
+export const mjBriefPatchSchema = z.object({
+  title: z.string().min(1).optional(),
+  prompt: z.string().min(1).optional(),
+  kind: mjKindSchema.optional(),
+  notes: z.string().optional(),
+  locationId: z.string().nullable().optional(),
+  source: z.string().nullable().optional(),
+});
+export type MjBriefPatch = z.infer<typeof mjBriefPatchSchema>;
+
 /** One real file inside a project's assets/ tree, as scanned by studiod. */
 export const libraryAssetSchema = z.object({
   /** stable identity — the dataRoot-relative path */

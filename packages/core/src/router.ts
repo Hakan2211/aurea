@@ -97,6 +97,8 @@ import {
   type StudioUpdateEvent,
   type Vram,
   videoEnhanceSystem,
+  mjBriefInputSchema,
+  mjBriefPatchSchema,
 } from "@aurea/shared";
 import { describeExport, probeMedia, sequenceEnd } from "./adapters/ffmpeg-export.js";
 import { upscaleCanvas } from "./comfy/ltx25-graph.js";
@@ -116,6 +118,24 @@ const jobId = z.object({ id: z.string() });
 function requireProject(ctx: Context, project: string): void {
   if (!ctx.projects.list().some((p) => p.id === project)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: `unknown project "${project}"` });
+  }
+}
+
+const mjStillSchema = z.object({
+  project: z.string().min(1),
+  id: z.string().min(1),
+  relPath: z.string().min(1),
+});
+
+function mjStore(ctx: Context, project: string) {
+  requireProject(ctx, project);
+  if (!ctx.midjourney) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Midjourney desk not running" });
+  return ctx.midjourney;
+}
+
+function requireProjectAsset(project: string, relPath: string): void {
+  if (!relPath.startsWith(`projects/${project}/`) || relPath.split("/").includes("..")) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: `"${relPath}" is not a file of project "${project}"` });
   }
 }
 
@@ -230,6 +250,53 @@ export const appRouter = router({
   videofast: router({
     /** the channel presets the finished-video pipeline renders as */
     accounts: procedure.query(({ ctx }) => listVideofastAccounts(ctx.settings)),
+  }),
+
+  /** The Midjourney desk: prompts to paste, and the pictures they came back as. */
+  midjourney: router({
+    list: procedure.input(z.object({ project: z.string().min(1) })).query(({ ctx, input }) => {
+      return mjStore(ctx, input.project).list(input.project);
+    }),
+    add: procedure
+      .input(z.object({ project: z.string().min(1), briefs: z.array(mjBriefInputSchema).min(1).max(40) }))
+      .mutation(({ ctx, input }) => {
+        const store = mjStore(ctx, input.project);
+        const places = new Set(ctx.studio.getBible(input.project).locations.map((l) => l.id));
+        const lost = input.briefs.find((b) => b.locationId && !places.has(b.locationId));
+        if (lost) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: `unknown location "${lost.locationId}" — this project has: ${[...places].join(", ") || "none"}`,
+          });
+        }
+        return store.add(input.project, input.briefs);
+      }),
+    update: procedure
+      .input(z.object({ project: z.string().min(1), id: z.string().min(1), patch: mjBriefPatchSchema }))
+      .mutation(({ ctx, input }) => mjStore(ctx, input.project).update(input.project, input.id, input.patch)),
+    remove: procedure
+      .input(z.object({ project: z.string().min(1), id: z.string().min(1) }))
+      .mutation(({ ctx, input }) => mjStore(ctx, input.project).remove(input.project, input.id)),
+    attach: procedure.input(mjStillSchema).mutation(({ ctx, input }) => {
+      const store = mjStore(ctx, input.project);
+      requireProjectAsset(input.project, input.relPath);
+      return store.attach(input.project, input.id, input.relPath);
+    }),
+    /** The still that won. On a prompt with a location it also becomes that
+     * location's set plate: first in its refs, which is the one boards use. */
+    pick: procedure.input(mjStillSchema).mutation(({ ctx, input }) => {
+      const store = mjStore(ctx, input.project);
+      requireProjectAsset(input.project, input.relPath);
+      const brief = store.pick(input.project, input.id, input.relPath);
+      const place = ctx.studio.getBible(input.project).locations.find((l) => l.id === brief.locationId);
+      if (place) {
+        ctx.studio.upsertLocation(input.project, {
+          ...place,
+          refs: [input.relPath, ...place.refs.filter((r) => r !== input.relPath)],
+        });
+      }
+      return brief;
+    }),
   }),
 
   projects: router({

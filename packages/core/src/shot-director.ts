@@ -183,6 +183,11 @@ export async function composeShotFromBoard(
   const location = shotLocation(shot, scene, bible);
   const hasDialogue = shot.scriptLines.some((l) => l.character !== null && l.text.trim());
 
+  /* A hand-written prompt replaces the composed one on EVERY path. Only the
+   * classic timeline honoured it until 2026-12-21; the others rendered the
+   * raw script lines and said nothing. The craft rules still run over it. */
+  const own = input.prompt?.trim() || undefined;
+
   /* ---- MiniMax-H3: the block prompt, no timeline ---------------------- */
   if (engine === "minimax-h3") {
     const h3 = composeH3Shot(shot, scene, bible, { durationSec, takes, camera, look });
@@ -190,7 +195,7 @@ export async function composeShotFromBoard(
       "H3 performs the dialogue itself — the voice takes are timing, not audio; nothing is mixed in.",
     );
     const craft = applyCraftRules({
-      prompt: h3.prompt,
+      prompt: own ?? h3.prompt,
       mode: "h3",
       engine,
       durationSec: h3.durationSec,
@@ -238,7 +243,7 @@ export async function composeShotFromBoard(
     // promotion takes the camera LoRA with it (2.5 refuses one)
     const proseEngine = engine === "ltx2" ? "ltx25" : engine;
     const craft = applyCraftRules({
-      prompt: prose.prompt,
+      prompt: own ?? prose.prompt,
       mode: "multi-shot",
       engine: proseEngine,
       durationSec: prose.durationSec,
@@ -319,7 +324,7 @@ export async function composeShotFromBoard(
     /* the ia2v composer already ran the table; this pass only sees what the
      * lane adds (an enhancer turned off on a single, say) */
     const laneCraft = applyCraftRules({
-      prompt: single.prompt,
+      prompt: own ?? single.prompt,
       mode: "i2v-single",
       engine,
       durationSec: single.durationSec,
@@ -331,9 +336,10 @@ export async function composeShotFromBoard(
       bible,
       location,
     });
+    const prompt = own ? laneCraft.prompt : single.prompt;
     const laneOnly = laneCraft.rulesFired.filter((id) => !single.rulesFired.includes(id));
     return {
-      prompt: single.prompt,
+      prompt,
       startFrame: single.startFrame,
       durationSec: single.durationSec,
       notes: [
@@ -349,11 +355,11 @@ export async function composeShotFromBoard(
        * windows the articulation check measures. The bed is one file; the
        * WINDOWS are what QC needs, so the placed takes go here. */
       director: {
-        ...bareSpec(single.prompt, single.startFrame, bible),
+        ...bareSpec(prompt, single.startFrame, bible),
         audio: placed.map((p) => ({ take: p.take, atSec: p.atSec, trimStartSec: 0 })),
       },
       videoInput: {
-        prompt: single.prompt,
+        prompt,
         engine,
         startFrame: single.startFrame ?? undefined,
         audio: bed ?? undefined,

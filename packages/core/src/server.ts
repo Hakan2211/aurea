@@ -54,6 +54,7 @@ import { FalSfxAdapter, MossSfxAdapter } from "./adapters/sfx.js";
 import { serveFile, serveMedia } from "./media.js";
 import { appRouter, createCaller } from "./router.js";
 import { InboxWatcher } from "./inbox.js";
+import { MidjourneyStore } from "./midjourney.js";
 import { AssemblyRunner } from "./assembly.js";
 import type { Context } from "./trpc.js";
 import { clearPortFile, writePortFile } from "./portfile.js";
@@ -312,7 +313,8 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
   const ab = new AbStore(settings, engine);
   const coverage = new CoverageStore(settings, engine);
   // drop-folder import for stills made elsewhere (Midjourney has no API)
-  const inbox = new InboxWatcher(projects);
+  const midjourney = new MidjourneyStore(projects);
+  const inbox = new InboxWatcher(projects, (i) => void midjourney.fileImport(i));
   inbox.start();
   // scene assembly (N1.1): plan → execute over the same procedures the Desk calls
   const assembly = new AssemblyRunner({
@@ -330,7 +332,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       };
     },
   });
-  const base: Omit<Context, "authed"> = { engine, monitor, settings, projects, labs, director, models, runtime, timelines, studio, prompts, ab, coverage, inbox, assembly, llm };
+  const base: Omit<Context, "authed"> = { engine, monitor, settings, projects, labs, director, models, runtime, timelines, studio, prompts, ab, coverage, inbox, midjourney, assembly, llm };
 
   const trpcHandler = createHTTPHandler({
     router: appRouter,
