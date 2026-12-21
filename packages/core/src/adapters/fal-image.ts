@@ -227,6 +227,7 @@ export class FalImageAdapter implements EngineAdapter {
         explicit ? payload.width : undefined,
         explicit ? payload.height : undefined,
         payload.model,
+        payload.refs.length,
       );
 
       report({ progress: 5, stage: "Submitting to fal.ai", detail: `${quality} · ${estimate}` });

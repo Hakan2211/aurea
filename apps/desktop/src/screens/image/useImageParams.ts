@@ -275,6 +275,7 @@ export function useImageParams({
     sizeOverride.width,
     sizeOverride.height,
     activeId,
+    mode === "edit" ? refs.length : 0,
   );
   /** fal rejects sizes the local engines accept (min total pixels, max edge,
    * 3:1 aspect) — catch it here rather than after the upload round-trip */

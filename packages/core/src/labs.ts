@@ -1293,7 +1293,7 @@ export function labEnqueue(payload: JobPayload, project: string): EnqueueJobReso
           cloud ? clampFalImageQuality(payload.model, payload.quality) : "",
           payload.preset ?? "",
           cloud
-            ? falImageEstimate(payload.quality, payload.count, payload.width, payload.height, payload.model)
+            ? falImageEstimate(payload.quality, payload.count, payload.width, payload.height, payload.model, payload.refs.length)
             : "",
         ]
           .filter(Boolean)

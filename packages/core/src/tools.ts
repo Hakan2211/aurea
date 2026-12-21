@@ -347,7 +347,7 @@ export function buildTools(api: StudiodApi): AureaTool[] {
         "Enqueue an image generation. Local (ComfyUI: z-image fast drafts, krea2 photoreal — both run managed) is free; " +
         "cloud via fal.ai is PAID per image: model 'gpt-image-2.6-sunburst' (recommended for lettering/layout) or " +
         "'gpt-image-2.6-flare' (OpenAI default) — text-to-image, or up to 16 refs for an edit, quality " +
-        "auto|low|medium|high|xhigh|max (≈ $0.01–0.25/image). 'gpt-image-2' is legacy (quality up to high). Returns the " +
+        "auto|low|medium|high|xhigh|max (low ≈ $0.02, high ≈ $0.04, max ≈ $0.16, plus ≈ $0.006 per reference). 'gpt-image-2' is legacy (quality up to high). Returns the " +
         "job — wait_for_job for the file. Check lab_catalog('image') for models/aspects/presets.",
       schema: withProjectDefault(imageGenerateSchema.omit({ project: true })),
       handler: async ({ project, ...payload }) => {

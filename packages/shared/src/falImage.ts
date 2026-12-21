@@ -21,19 +21,27 @@ export const GPT_IMAGE_2_RATE_1MP: Record<string, number> = {
   auto: 0.219,
 };
 
-/** Indicative fal pricing for GPT Image 2.6 (Sunburst and Flare), USD per
- * image at ~1 MP. Token-billed like 2 (fal lists $8 / $30 per 1M image
- * input / output tokens and no per-size table), so these are spread across
- * the ≈ $0.01–0.25 per-image band the sibling app quotes. "auto" may pick
- * xhigh or max on its own, so it is priced as max. */
-export const GPT_IMAGE_26_RATE_1MP: Record<string, number> = {
-  low: 0.012,
-  medium: 0.05,
-  high: 0.15,
-  xhigh: 0.2,
-  max: 0.25,
-  auto: 0.25,
+/** fal's price for GPT Image 2.6's OUTPUT, USD per image at 1536x1024 (its
+ * edit page, read 2026-12-21; Sunburst and Flare). "auto" may pick any tier,
+ * so it is priced as max. */
+export const GPT_IMAGE_26_RATE: Record<string, number> = {
+  low: 0.0199,
+  medium: 0.034,
+  high: 0.0412,
+  xhigh: 0.0738,
+  max: 0.1646,
+  auto: 0.1646,
 };
+
+/** What each reference picture adds. fal bills them as input tokens and names
+ * no figure; a one-reference low edit at 1456x816 was charged $0.0245 where
+ * the output alone lists at about $0.0185. */
+export const GPT_IMAGE_26_REF = 0.006;
+
+/** How the output price grows with size: 1.5 MP is the base, 2560x1440 costs
+ * 1.3x and 3840x2160 2.35x (same table). It never falls much below the base. */
+const size26 = (width?: number, height?: number): number =>
+  !width || !height ? 1 : Math.max(0.9, 0.63 + 0.208 * ((width * height) / 1_000_000));
 
 /* ---- the GPT Image model family on fal ----
  * Ids are what the payload's `model` carries; endpoints live in the core
@@ -83,10 +91,14 @@ export function falImageEstimate(
   width?: number,
   height?: number,
   model?: string,
+  /** reference pictures sent along: each is billed on top of the output */
+  refs = 0,
 ): string {
-  const table = is26(model) ? GPT_IMAGE_26_RATE_1MP : GPT_IMAGE_2_RATE_1MP;
-  const rate = table[clampFalImageQuality(model, quality)] ?? table.high;
-  const total = rate * megapixelFactor(width, height) * Math.max(1, count);
+  const tier = clampFalImageQuality(model, quality);
+  const total = is26(model)
+    ? (GPT_IMAGE_26_RATE[tier] ?? GPT_IMAGE_26_RATE.high!) * size26(width, height) * Math.max(1, count) +
+      GPT_IMAGE_26_REF * refs
+    : (GPT_IMAGE_2_RATE_1MP[tier] ?? GPT_IMAGE_2_RATE_1MP.high!) * megapixelFactor(width, height) * Math.max(1, count);
   // Two decimals is wrong at the cheap end: a low-quality image really costs
   // $0.015, and rounding that to "$0.01" under-reports the bill by a third.
   // Small totals get three decimals, with a trailing zero trimmed so $0.060
