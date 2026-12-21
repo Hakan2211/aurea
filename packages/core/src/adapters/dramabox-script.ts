@@ -115,9 +115,35 @@ def _adverbify(word):
     return f"in a {word} way"
 
 
+_OFF_RE = re.compile(r"^(?:off|o\\.s\\.)(?:[- ]?(?:screen|camera|mic))?(?=$|[,;:])[,;:]?\\s*"
+                     r"(?:from (?:the|another) [a-z ]+)?[,;:]?\\s*")
+
+
+def _raw_tag(inner):
+    """The tag as plain prose. Quote marks go (anything in quotes is SPOKEN),
+    and so does "off, from the next room": distance is the mix's job."""
+    raw = re.sub("[\\u0022\\u201c\\u201d]|(?<![a-z])[\\u0027\\u2018\\u2019]|[\\u0027\\u2018\\u2019](?![a-z])", "", inner)
+    raw = re.sub("\\\\s+[-\\u2013\\u2014]\\\\s+", ", ", raw).strip().strip(".!?,").lower()
+    return _OFF_RE.sub("", raw).strip(" ,;")
+
+
+def tag_to_manner(inner):
+    """How the line is said, as a clause for right before the first quote --
+    or None when the tag is an action (a laugh, a pause) that needs a sentence."""
+    raw = _raw_tag(inner)
+    words = raw.split()
+    if not raw or raw in PHRASE_CUES or raw in SPECIAL_ADJ:
+        return None
+    if len(words) == 1:
+        return None if raw in VERB_CUES else ADJ_CUES.get(raw, raw)
+    if len(words) <= 3 and any(w in VERB_CUES for w in words):
+        return None
+    return re.sub(r"[;:]", ",", raw)
+
+
 def tag_to_direction(inner):
     """Rewrite one tag's contents as a DramaBox stage-direction sentence."""
-    raw = inner.strip().strip(".!?,").lower()
+    raw = _raw_tag(inner)
     if not raw:
         return ""
     if raw in PHRASE_CUES:
@@ -132,8 +158,10 @@ def tag_to_direction(inner):
     if words[0] in ("speaks", "says", "speaking", "voice"):
         return f"{PRONOUN} speaks {' '.join(words[1:])}." if len(words) > 1 else ""
     for w in words:
-        if w in VERB_CUES:
-            return f"{PRONOUN} {VERB_CUES[w]}."
+        if w.strip(",") in VERB_CUES:
+            return f"{PRONOUN} {VERB_CUES[w.strip(',')]}."
+    if len(words) > 1:
+        return f"{PRONOUN} speaks, {raw}."
     return f"{PRONOUN} speaks {_adverbify(words[-1])}."
 
 
@@ -199,7 +227,24 @@ def build_dramabox_prompt(design, text):
     Guarantees the prompt ENDS on a closing quote (guide requirement) — a
     trailing direction is moved to just before the final quoted chunk.
     """
+    # Tags that open the line and say HOW it is spoken join the description
+    # as one clause: 'A posh man speaks, genuinely puzzled, "..."'.
+    manner, opening = [], []
+    while True:
+        m = _TAG_RE.match(text.lstrip())
+        if not m:
+            break
+        text = text.lstrip()[m.end():]
+        clause = tag_to_manner(m.group(0)[1:-1])
+        if clause:
+            manner.append(clause)
+        else:
+            opening.append(m.group(0))
+    text = " ".join(opening + [text.strip()]).strip()
+    design = ", ".join([design.rstrip(". ,")] + manner)
+
     segments, notes = sanitize_line(text)
+    notes = [("(delivery)", c) for c in manner] + notes
 
     says = [i for i, (k, _) in enumerate(segments) if k == "say"]
     if not says:
@@ -222,7 +267,8 @@ def build_dramabox_prompt(design, text):
     if trailing:
         segments = segments[:last_say] + trailing + [segments[last_say]]
 
-    parts = [design.rstrip(". ") + "."]
+    # a comma runs straight into the first quote; an action needs a full stop
+    parts = [design + ("," if segments[0][0] == "say" else ".")]
     for kind, val in segments:
         if kind == "dir":
             parts.append(val)
@@ -230,6 +276,20 @@ def build_dramabox_prompt(design, text):
             parts.append(f'"{_clean_spoken(val)}"')
     prompt = " ".join(p for p in parts if p)
     return prompt, notes
+
+
+def line_seconds(prompt):
+    """How long the quoted words take. DramaBox's own estimate leaves a short
+    line two to four spare seconds, and the model fills them by reading its
+    description aloud ("He in find posh British way. Who has been drinking the
+    coffee?", S1E01 table read, 2026-12-21). Measured on four voices: this slot
+    comes back clean."""
+    spoken = " ".join(re.findall(r'"([^"]+)"', prompt))
+    outside = re.sub(r'"[^"]*"', " ", prompt)
+    actions = len(re.findall(r"\\bHe (?!speaks)|\\bA (?:brief|long) pause", outside))
+    syllables = len(re.findall(r"[aeiouy]+", spoken.lower()))
+    breaths = len(re.findall(r"[,;:.?!]\\s|\\.\\.\\.", spoken))
+    return round(max(1.4, syllables / 4.3 + 0.7 + 0.25 * breaths + 0.8 * actions), 1)
 
 
 # ---------------------------------------------------------------------------
@@ -270,37 +330,39 @@ kwargs = dict(voice_ref=REF, cfg_scale=CFG, stg_scale=STG,
               watermark=WATERMARK,
               denoise_ref=False,   # RE-USE (mamba-ssm) has no Windows wheel
               progress_callback=progress)
-if GEN_DUR > 0:
-    kwargs["gen_duration"] = GEN_DUR
+# past ~35 s DramaBox chunks the text itself and must size each chunk
+seconds = GEN_DUR or line_seconds(prompt) * DUR_MULT / 0.9
+if GEN_DUR > 0 or seconds < 35:
+    kwargs["gen_duration"] = round(seconds, 1)
+    print(f"[aurea-dbx] slot: {kwargs['gen_duration']}s", flush=True)
 
 os.makedirs(os.path.dirname(OUT_WAV), exist_ok=True)
 server.generate_to_file(prompt=prompt, output=OUT_WAV, **kwargs)
 
 import torchaudio
+wav, rate = torchaudio.load(OUT_WAV)
+peak = float(wav.abs().max())
+if peak > 0.89:   # float wavs come back over full scale; -1 dBFS keeps them clean
+    torchaudio.save(OUT_WAV, wav * (0.89 / peak), rate)
 info = torchaudio.info(OUT_WAV)
 print(f"[aurea-dbx] take: {TEXT[:60]!r} -> {info.num_frames/info.sample_rate:.2f}s", flush=True)
 `;
 
-/** Per-character speaker "design" prompts, ported from videofast's
- * bakeoff/characters.json (the voice-design source of truth). Used when the
- * payload carries no explicit design override. */
+/** Per-character speaker clause, the opening of every prompt. SHORT on purpose:
+ * the clone reference carries the timbre and the script's delivery note carries
+ * the acting; a paragraph here is something for the model to read out. Ends in
+ * a verb so the delivery and the quote follow as one sentence. */
 export const DRAMABOX_DESIGNS: Record<string, string> = {
-  sterling:
-    "a refined posh British male voice, plummy Received Pronunciation accent, smooth measured and warm, charming and a touch theatrical, mid-range, unhurried delivery",
-  grant:
-    "a deep steady calm male voice with natural authority, a coach or teacher, clear projecting diction, grounded and reassuring, unflappable",
-  milo: "a fast slightly high-pitched anxious young male voice, jittery and hyper-alert, quick nervous bursts that sometimes trail off, nervous little laugh",
-  bruno:
-    "a low warm gentle male voice, soft-spoken and slightly slow, kind and shy, a big friendly rumble, occasionally hums softly",
-  jax: "a clear confident male voice with a slight airy resonance, visionary and thoughtful, deliberate pauses, speaks in a calm big-picture way as if seeing from above",
-  barney:
-    "a smooth sly slightly raspy male voice, dry sarcastic drawl, unhurried and amused, elongated hissing S sounds, effortlessly cool",
-  alli: "a clipped precise male command voice, tactical and controlled, short declarative sentences delivered like briefing orders, crisp consonants, brief pauses between beats",
-  silas:
-    "a low flat guarded male voice, unhurried and sardonic with a dry lift at the end of a line, understated and withholding, never raised",
-  valentino:
-    "a warm plush languid voice, theatrical and glamorous, drawn-out vowels and big expressive swoops, delighted gasps, indulgent diva delivery",
-  omar: "a deep slow warm elderly male voice with gentle gravel, unhurried with long comfortable pauses, wise patient and kind, a low amused hum before speaking",
+  sterling: "A refined, posh British man speaks",
+  grant: "A calm man with a deep, steady voice speaks",
+  milo: "An anxious young man with a slightly high voice speaks",
+  bruno: "A gentle man with a low, warm voice speaks",
+  jax: "A thoughtful man with a clear, airy voice speaks",
+  barney: "A sly man with a smooth, slightly raspy drawl speaks",
+  alli: "A precise man with a clipped, commanding voice speaks",
+  silas: "A guarded man with a low, flat voice speaks",
+  valentino: "A glamorous man with a warm, languid voice speaks",
+  omar: "An elderly man with a deep, slow, gravelly voice speaks",
 };
 
-export const DRAMABOX_DESIGN_FALLBACK = "a natural, clear voice with expressive delivery";
+export const DRAMABOX_DESIGN_FALLBACK = "A person with a natural, clear voice speaks";
