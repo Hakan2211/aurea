@@ -25,6 +25,12 @@ test("a returning picture files itself under the prompt it was made from", () =>
   assert.deepEqual(s.list("p").find((b) => b.title === "Office")?.results, []);
 });
 
+test("an accent the filename dropped doesn't lose the picture", () => {
+  const s = store();
+  s.add("p", [{ title: "Café", prompt: "A small neighbourhood café at nine in the morning, wide shot --ar 16:9" }]);
+  assert.ok(s.fileImport({ project: "p", relPath: "c.png", prompt: "A small neighbourhood caf at nine in the morning wide s" }));
+});
+
 test("an ambiguous or too-short prompt is left unfiled", () => {
   const s = store();
   s.add("p", [{ title: "day", prompt: `${LOFT}` }, { title: "same", prompt: LOFT }]);

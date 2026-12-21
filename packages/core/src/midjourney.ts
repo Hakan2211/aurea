@@ -20,13 +20,14 @@ import {
 import type { ProjectStore } from "./projects.js";
 
 /** words only: parameters, links, case and punctuation all vary between what
- * was pasted and what Midjourney embeds or puts in a filename */
+ * was pasted and what Midjourney embeds or puts in a filename. Accented
+ * letters go too: "café at nine" is saved as "caf_at_nine". */
 const words = (prompt: string) =>
   prompt
     .replace(/\s--[a-z][\s\S]*$/i, "")
     .replace(/https?:\/\/\S+/g, " ")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/[^a-z0-9]+/g, " ")
     .trim();
 
 /** a filename keeps only the first few words, so a prefix counts — but one
