@@ -221,9 +221,24 @@ def sanitize_line(text):
     return segments, notes
 
 
+# Script capitals mark stress, but the model misreads them: "FINES" came out as
+# "fine ease", "KNEW" as "canoe" (S1E01, 2026-12-21). Real initials stay.
+_INITIALS = {"AI", "CEO", "DJ", "DIY", "HR", "ID", "IOU", "OK", "PA", "PR", "TV", "UK", "VAT", "VIP"}
+
+
+def _plain_caps(m):
+    w = m.group(0)
+    return w if w in _INITIALS else w.lower()
+
+
 def _clean_spoken(s):
     """Tidy a spoken chunk: collapse whitespace, ensure it ends punctuated."""
     s = re.sub(r"\\s+", " ", s).strip(" ,;")
+    s = re.sub(r"\\b[A-Z]{2,}\\b", _plain_caps, s)
+    # a dash or dots at the edge made it add a word ("But the jar") or finish
+    # a sentence that is meant to break off
+    s = re.sub("^[-\u2013\u2014.\u2026 ]+(?=\\\\w)", "", s)
+    s = re.sub("\\\\s*[-\u2013\u2014]+[.]?$", "...", s)
     if s and s[-1] not in ".!?":
         s += "."
     return s

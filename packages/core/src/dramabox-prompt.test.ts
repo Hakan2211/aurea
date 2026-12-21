@@ -28,7 +28,7 @@ test("a delivery note becomes one clause, whole, in front of the line", opts, ()
 
 test("off-screen notes are the mix's business, not the actor's", opts, () => {
   const { prompt } = build("(off-screen, steady, unbothered) (off, from the next room) ...Everyone. That's the coffee.", "A calm man speaks");
-  assert.equal(prompt, `A calm man speaks, steady, unbothered, "...Everyone. That's the coffee."`);
+  assert.equal(prompt, `A calm man speaks, steady, unbothered, "Everyone. That's the coffee."`);
   assert.doesNotMatch(build("(offended) How dare you.").prompt, /speaks, ended/);
 });
 
@@ -57,4 +57,14 @@ test("a comment for the reader never reaches the actor", opts, () => {
   assert.equal(say("command cadence; the clipboard appears from somewhere"), 'A man speaks, command cadence, "Fine."');
   assert.equal(say("very quiet. genuinely stunned."), 'A man speaks, very quiet, genuinely stunned, "Fine."');
   assert.equal(say("he sighs"), 'A man speaks. He sighs. "Fine."');
+});
+
+test("capitals and broken-off edges are written the way they are said", opts, () => {
+  const say = (text: string) => build(text, "A man speaks").prompt;
+  assert.equal(say("We have FINES?"), 'A man speaks, "We have fines?"');
+  assert.equal(say("I asked the AI. It KNEW."), 'A man speaks, "I asked the AI. It knew."');
+  assert.equal(say("- the jar should have eleven pounds forty."), 'A man speaks, "the jar should have eleven pounds forty."');
+  assert.equal(say("That's not -"), `A man speaks, "That's not..."`);
+  assert.equal(say("...that's nice."), `A man speaks, "that's nice."`);
+  assert.equal(say("A well-known jar."), 'A man speaks, "A well-known jar."');
 });
