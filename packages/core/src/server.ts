@@ -33,6 +33,7 @@ import { ComfyImageAdapter } from "./adapters/comfy-image.js";
 import { FalImageAdapter } from "./adapters/fal-image.js";
 import { TtsAdapter } from "./adapters/tts.js";
 import { DramaboxAdapter } from "./adapters/dramabox.js";
+import { DRAMABOX_ENGINE_ID, DramaboxWorker } from "./adapters/dramabox-worker.js";
 import { MusicAdapter } from "./adapters/music.js";
 import { MinimaxMusicAdapter, MUSIC3_ENGINE_ID, music3Paths } from "./adapters/minimax-music.js";
 import { Hunyuan3dAdapter } from "./adapters/hunyuan3d.js";
@@ -90,6 +91,8 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
   // the MiniMax-Music3 pipeline stays loaded between songs; see
   // minimax-music-worker.ts for why (a cold start costs ~100s on this card)
   const music3 = new Music3Worker(() => music3Paths(settings));
+  // DramaBox stays loaded between lines, and gives the card back on demand
+  const dramabox = new DramaboxWorker();
   // the Write lab's local LLMs — one warm llama-server the scheduler can evict
   const llm = new LlmServer(runtime, models, comfy, () =>
     path.join(settings.get().storage.dataRoot, "runtime", "logs"),
@@ -109,6 +112,13 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
         canEvict: () => music3.canEvict(),
         evict: () => music3.evict(),
       },
+      {
+        id: DRAMABOX_ENGINE_ID,
+        warm: () => dramabox.warm(),
+        canEvict: () => dramabox.canEvict(),
+        evict: () => dramabox.stop("unloaded for another job"),
+        exclusive: true,
+      },
     ],
   });
   const studio = new StudioStore(settings, projects);
@@ -118,7 +128,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       new ComfyImageAdapter(settings, comfy, runtime, models),
       new FalImageAdapter(settings),
       new TtsAdapter(settings, runtime, models),
-      new DramaboxAdapter(settings),
+      new DramaboxAdapter(settings, dramabox),
       new MusicAdapter(settings, runtime, models),
       new MinimaxMusicAdapter(music3, comfy),
       new Hunyuan3dAdapter(settings, comfy),
@@ -414,6 +424,7 @@ export async function startStudiod(opts: StudiodOptions = {}): Promise<StudiodHa
       inbox.close();
       comfy.close();
       music3.stop("studiod closing");
+      dramabox.stop("studiod closing");
       llm.stop();
       models.close();
       runtime.close();

@@ -40,6 +40,9 @@ export interface WarmEngine {
   /** resident and safe to unload right now (not serving a job) */
   canEvict(): boolean;
   evict(): void;
+  /** keeps most of the card while idle, so ANY other gpu job must wait for it
+   * to be gone, also one that declares no vramGb or would only just fit */
+  exclusive?: boolean;
 }
 
 export interface VramSource {
@@ -110,6 +113,13 @@ export class GpuScheduler {
   }
 
   private preflight(res: JobResources): Admission {
+    const hog = (this.opts.engines ?? []).find(
+      (e) => e.exclusive && e.id !== res.engineId && e.warm(),
+    );
+    if (hog) {
+      if (hog.canEvict()) hog.evict();
+      return { ok: false, stage: `Freeing VRAM — unloading idle ${hog.id}` };
+    }
     if (!res.vramGb) return { ok: true };
     const engines = this.opts.engines ?? [];
     // the job's own engine being resident IS the VRAM it needs

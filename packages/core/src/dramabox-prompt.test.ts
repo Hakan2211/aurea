@@ -12,7 +12,7 @@ const PURE = DRAMABOX_SCRIPT.slice(0, DRAMABOX_SCRIPT.indexOf("sys.path.insert(0
 function build(text: string, design = DRAMABOX_DESIGNS.sterling!): { prompt: string; seconds: number } {
   const run = spawnSync(
     python!,
-    ["-c", `${PURE}\nimport json\np, _ = build_dramabox_prompt(DESIGN, TEXT)\nsys.stdout.buffer.write(json.dumps({"prompt": p, "seconds": line_seconds(p)}).encode())`],
+    ["-c", `${PURE}\nimport json\np, _ = build_dramabox_prompt(os.environ['AUREA_DESIGN'], os.environ['AUREA_TEXT'])\nsys.stdout.buffer.write(json.dumps({"prompt": p, "seconds": line_seconds(p)}).encode())`],
     { env: { ...process.env, AUREA_DBX_REPO: "", AUREA_OUT_WAV: "", AUREA_TEXT: text, AUREA_DESIGN: design }, encoding: "utf8" },
   );
   assert.equal(run.status, 0, run.stderr);
@@ -48,4 +48,13 @@ test("a longer line gets a longer slot", opts, () => {
   const short = build("Everyone. That's the coffee.").seconds;
   const long = build("Okay so the fund started, this is important, the fund started because Jax bought a bag of beans in, I want to say, March?").seconds;
   assert.ok(long > short * 2.5 && long < 11, `${short}s vs ${long}s`);
+});
+
+test("a comment for the reader never reaches the actor", opts, () => {
+  const say = (note: string) => build(`(${note}) Fine.`, "A man speaks").prompt;
+  assert.equal(say("the beat before 'If we can't run a jar' is the whole character"), 'A man speaks, "Fine."');
+  assert.equal(say("flat, immediate, no swoop at all - the joke is the gear change"), 'A man speaks, flat, immediate, no swoop at all, "Fine."');
+  assert.equal(say("command cadence; the clipboard appears from somewhere"), 'A man speaks, command cadence, "Fine."');
+  assert.equal(say("very quiet. genuinely stunned."), 'A man speaks, very quiet, genuinely stunned, "Fine."');
+  assert.equal(say("he sighs"), 'A man speaks. He sighs. "Fine."');
 });

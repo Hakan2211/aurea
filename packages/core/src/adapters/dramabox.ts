@@ -1,7 +1,7 @@
 /* DramaBox adapter — expressive acted dialogue (Resemble AI's TTS on the
  * LTX-2.3 audio model). External-only: runs the operator's own checkout
- * (engines.dramaboxRepo) in its venv (engines.dramaboxPython) via an embedded
- * entry script; a managed VenvEngineSpec install is a future rung. Stage-
+ * (engines.dramaboxRepo) in its venv (engines.dramaboxPython) via a worker
+ * that stays loaded between lines (dramabox-worker.ts); a managed VenvEngineSpec install is a future rung. Stage-
  * direction tags in the text ([laughs], (nervously), *sighs*) are performed,
  * not spoken. pace/emotion have no engine knobs and are ignored — delivery is
  * driven by the prompt tags, the speaker design and the DramaBox-only payload
@@ -11,12 +11,9 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Job } from "@aurea/shared";
 import type { SettingsStore } from "../settings.js";
-import { jobRunDir, LastError, runProcess } from "./proc.js";
-import {
-  DRAMABOX_DESIGN_FALLBACK,
-  DRAMABOX_DESIGNS,
-  DRAMABOX_SCRIPT,
-} from "./dramabox-script.js";
+import { jobRunDir } from "./proc.js";
+import { DRAMABOX_DESIGN_FALLBACK, DRAMABOX_DESIGNS } from "./dramabox-script.js";
+import { DRAMABOX_ENGINE_ID, type DramaboxWorker } from "./dramabox-worker.js";
 import type { JobResources } from "../scheduler.js";
 import type { AdapterProgress, AdapterRun, EngineAdapter } from "./types.js";
 
@@ -44,7 +41,10 @@ export function dramaboxRefCandidates(
 export class DramaboxAdapter implements EngineAdapter {
   id = "dramabox";
 
-  constructor(private settings: SettingsStore) {}
+  constructor(
+    private settings: SettingsStore,
+    private worker: DramaboxWorker,
+  ) {}
 
   canRun(job: Job): boolean {
     return job.payload?.type === "tts" && job.payload.engine === "dramabox";
@@ -53,13 +53,12 @@ export class DramaboxAdapter implements EngineAdapter {
   resources(): JobResources {
     // ~24 GB peak on a 3090 Ti — declare high so preflight evicts the warm
     // ComfyUI sidecar first, but not the full 24: the desktop's 1–2 GB
-    // baseline would then never let the job through. engineId future-proofs
-    // warm-engine reuse (none registered yet — the model loads per job).
-    return { klass: "gpu", engineId: "dramabox", vramGb: 20 };
+    // baseline would then never let the job through. A loaded worker skips the
+    // preflight: its weights are the memory this job needs.
+    return { klass: "gpu", engineId: DRAMABOX_ENGINE_ID, vramGb: 20 };
   }
 
   start(job: Job, report: (p: AdapterProgress) => void): AdapterRun {
-    let proc: ReturnType<typeof runProcess> | undefined;
     let canceled = false;
 
     const done = (async () => {
@@ -77,60 +76,53 @@ export class DramaboxAdapter implements EngineAdapter {
 
       const runDir = jobRunDir(job.id);
       const wav = path.join(runDir, "out", "take.wav");
-      const script = path.join(runDir, "tts_dramabox.py");
-      fs.writeFileSync(script, DRAMABOX_SCRIPT);
-
-      const env: Record<string, string> = {
-        AUREA_DBX_REPO: engines.dramaboxRepo,
-        AUREA_TEXT: payload.text,
-        // roster ids may carry a "-custom" suffix (seeded voices) — the
-        // character design still applies
-        AUREA_DESIGN:
-          payload.design ??
-          DRAMABOX_DESIGNS[payload.voice] ??
-          DRAMABOX_DESIGNS[payload.voice.replace(/-custom$/, "")] ??
-          DRAMABOX_DESIGN_FALLBACK,
-        AUREA_REF_AUDIO: ref,
-        AUREA_OUT_WAV: wav,
-      };
-      if (payload.seed !== undefined) env.AUREA_SEED = String(payload.seed);
-      if (payload.cfgScale !== undefined) env.AUREA_CFG = String(payload.cfgScale);
-      if (payload.stgScale !== undefined) env.AUREA_STG = String(payload.stgScale);
-      if (payload.durationMultiplier !== undefined) {
-        env.AUREA_DUR_MULT = String(payload.durationMultiplier);
-      }
-      if (payload.genDuration) env.AUREA_GEN_DUR = String(payload.genDuration);
-      if (payload.refDuration !== undefined) env.AUREA_REF_SECONDS = String(payload.refDuration);
-      if (payload.watermark) env.AUREA_WATERMARK = "1";
-
-      const err = new LastError();
-      report({ progress: 2, stage: "Loading DramaBox (~16 GB — cold start takes minutes)" });
-
-      proc = runProcess({
-        exe: engines.dramaboxPython,
-        args: [script],
-        cwd: runDir,
-        env,
-        logFile: path.join(runDir, "run.log"),
-        onLine: (line) => {
-          err.note(line);
-          if (/model loaded in [\d.]+s/.test(line)) {
-            report({ progress: 40, stage: "Synthesizing" });
-          }
-          const chunk = /chunk (\d+)\/(\d+)/.exec(line);
-          if (chunk) {
-            const [, i, n] = chunk;
-            report({ progress: 40 + Math.round((50 * (Number(i) - 1)) / Number(n)) });
-          }
-          if (/-> [\d.]+s$/.test(line.trim())) report({ progress: 95, stage: "Finishing" });
-        },
-      });
-
-      const code = await proc.exited;
+      report(
+        this.worker.warm()
+          ? { progress: 40, stage: "Synthesizing" }
+          : { progress: 2, stage: "Loading DramaBox (~16 GB, once per batch)" },
+      );
       if (canceled) throw new Error("Canceled by user");
-      if (code !== 0 || !fs.existsSync(wav)) {
-        throw new Error(err.message(`DramaBox exited with code ${code}`));
+      try {
+        await this.worker.run(
+          { python: engines.dramaboxPython, repo: engines.dramaboxRepo },
+          {
+            id: job.id,
+            text: payload.text,
+            // roster ids may carry a "-custom" suffix (seeded voices) — the
+            // character design still applies
+            design:
+              payload.design ??
+              DRAMABOX_DESIGNS[payload.voice] ??
+              DRAMABOX_DESIGNS[payload.voice.replace(/-custom$/, "")] ??
+              DRAMABOX_DESIGN_FALLBACK,
+            ref,
+            out: wav,
+            seed: payload.seed,
+            cfgScale: payload.cfgScale,
+            stgScale: payload.stgScale,
+            durationMultiplier: payload.durationMultiplier,
+            genDuration: payload.genDuration,
+            refDuration: payload.refDuration,
+            watermark: payload.watermark,
+          },
+          path.join(runDir, "run.log"),
+          (line) => {
+            if (/model loaded in [\d.]+s/.test(line)) {
+              report({ progress: 40, stage: "Synthesizing" });
+            }
+            const chunk = /chunk (\d+)\/(\d+)/.exec(line);
+            if (chunk) {
+              const [, i, n] = chunk;
+              report({ progress: 40 + Math.round((50 * (Number(i) - 1)) / Number(n)) });
+            }
+            if (/-> [\d.]+s$/.test(line.trim())) report({ progress: 95, stage: "Finishing" });
+          },
+        );
+      } catch (err) {
+        if (canceled) throw new Error("Canceled by user");
+        throw err;
       }
+      if (!fs.existsSync(wav)) throw new Error("DramaBox finished without writing a take");
       return { output: wav };
     })();
 
@@ -138,7 +130,7 @@ export class DramaboxAdapter implements EngineAdapter {
       done,
       cancel: () => {
         canceled = true;
-        proc?.kill();
+        this.worker.cancel(job.id);
       },
     };
   }

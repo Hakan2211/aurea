@@ -1,6 +1,7 @@
-/* The DramaBox entry point, embedded as source and written into the job's
- * scratch dir before spawn — no .py asset to locate through bundlers (same
- * pattern as CHATTERBOX_SCRIPT). Runs against the operator's external DramaBox
+/* The DramaBox worker, embedded as source and written to ~/.aurea/engines
+ * before spawn — no .py asset to locate through bundlers. It loads the model
+ * once and then takes one line of JSON per take on stdin (see
+ * dramabox-worker.ts), because loading cost four times what speaking did. Runs against the operator's external DramaBox
  * checkout (engines.dramaboxRepo) and venv (engines.dramaboxPython); weights
  * come from the repo's own ~/.cache/dramabox auto-download.
  *
@@ -8,23 +9,13 @@
  * performed stage direction. The tag-translation layer below is ported
  * verbatim from videofast/audio/gen_char_vo_dramabox.py (the proven pipeline)
  * so [laughs]/(nervously)/*sighs* tags are acted, never read aloud.
- * Progress lines match the adapter's regexes in dramabox.ts. */
+ * Progress lines match the adapter's regexes in dramabox.ts; protocol lines
+ * start with @@AUREA. */
 
 export const DRAMABOX_SCRIPT = `"""Aurea DramaBox synthesis (generated file — edits are discarded)."""
 import os, re, sys, time
 
-REPO      = os.environ["AUREA_DBX_REPO"]
-TEXT      = os.environ["AUREA_TEXT"]
-DESIGN    = os.environ["AUREA_DESIGN"]
-REF       = os.environ.get("AUREA_REF_AUDIO") or None   # mp3/wav; None = raw model voice
-OUT_WAV   = os.environ["AUREA_OUT_WAV"]
-SEED      = int(os.environ.get("AUREA_SEED", "42"))
-CFG       = float(os.environ.get("AUREA_CFG", "2.5"))
-STG       = float(os.environ.get("AUREA_STG", "1.5"))
-DUR_MULT  = float(os.environ.get("AUREA_DUR_MULT", "0.9"))
-GEN_DUR   = float(os.environ.get("AUREA_GEN_DUR", "0"))
-REF_SECS  = float(os.environ.get("AUREA_REF_SECONDS", "10"))
-WATERMARK = os.environ.get("AUREA_WATERMARK", "") in ("1", "true")
+REPO = os.environ["AUREA_DBX_REPO"]
 
 # ---------------------------------------------------------------------------
 # Tag -> stage-direction translation, ported from gen_char_vo_dramabox.py.
@@ -119,12 +110,31 @@ _OFF_RE = re.compile(r"^(?:off|o\\.s\\.)(?:[- ]?(?:screen|camera|mic))?(?=$|[,;:
                      r"(?:from (?:the|another) [a-z ]+)?[,;:]?\\s*")
 
 
+# A script note is half direction ("flat, clipped") and half comment for the
+# reader ("the joke is the gear change"). Alli read a comment out loud
+# (2026-12-21), so a clause that tells the story instead of the tone is dropped.
+_COMMENT_RE = re.compile(
+    r"^(?:the|he|she|they|it|this|that|nobody|nothing|never|and|then|to|from|because|as though|one word|cut off|does)\\b"
+    r"|\\b(?:is|are|was|does|has|pause|pauses|beat|beats|before|after)\\b")
+
+
+def _tone_only(raw):
+    keep = []
+    for clause in re.split(r"\\s*[.;:,]\\s+", raw):
+        words = clause.split()
+        sound = len(words) <= 3 and any(w in VERB_CUES for w in words)
+        if clause and (sound or clause in PHRASE_CUES or not _COMMENT_RE.search(clause)):
+            keep.append(re.sub(r" on the last clause$", "", clause))
+    return ", ".join(keep)
+
+
 def _raw_tag(inner):
     """The tag as plain prose. Quote marks go (anything in quotes is SPOKEN),
     and so does "off, from the next room": distance is the mix's job."""
     raw = re.sub("[\\u0022\\u201c\\u201d]|(?<![a-z])[\\u0027\\u2018\\u2019]|[\\u0027\\u2018\\u2019](?![a-z])", "", inner)
     raw = re.sub("\\\\s+[-\\u2013\\u2014]\\\\s+", ", ", raw).strip().strip(".!?,").lower()
-    return _OFF_RE.sub("", raw).strip(" ,;")
+    raw = _OFF_RE.sub("", raw).strip(" ,;")
+    return raw if raw in PHRASE_CUES or raw in SPECIAL_ADJ else _tone_only(raw)
 
 
 def tag_to_manner(inner):
@@ -296,7 +306,14 @@ def line_seconds(prompt):
 
 sys.path.insert(0, REPO)
 os.chdir(REPO)  # relative HF-cache/config lookups resolve from the repo
-import torch
+import json
+
+
+def emit(**kw):
+    print("@@AUREA " + json.dumps(kw), flush=True)
+
+
+import torch, torchaudio
 from src.inference_server import TTSServer
 from src.model_downloader import get_all_paths
 
@@ -312,40 +329,61 @@ server = TTSServer(checkpoint=paths["transformer"],
                    full_checkpoint=paths["audio_components"],
                    gemma_root=paths["gemma_root"], device=DEVICE,
                    compile_model=False)   # torch.compile needs Triton (absent on Windows and macOS)
-print(f"[aurea-dbx] model loaded in {time.time()-t0:.1f}s "
-      f"(seed={SEED} cfg={CFG} stg={STG} dur_mult={DUR_MULT})", flush=True)
-
-prompt, notes = build_dramabox_prompt(DESIGN, TEXT)
-for tag, direction in notes:
-    print(f"[aurea-dbx] tag {tag} -> performed: {direction}", flush=True)
-print(f"[aurea-dbx] prompt: {prompt}", flush=True)
+print(f"[aurea-dbx] model loaded in {time.time()-t0:.1f}s", flush=True)
+emit(ev="ready")
 
 
 def progress(i, n, est):
     print(f"[aurea-dbx] chunk {i + 1}/{n} (~{est:.0f}s)", flush=True)
 
 
-kwargs = dict(voice_ref=REF, cfg_scale=CFG, stg_scale=STG,
-              duration_multiplier=DUR_MULT, seed=SEED, ref_duration=REF_SECS,
-              watermark=WATERMARK,
-              denoise_ref=False,   # RE-USE (mamba-ssm) has no Windows wheel
-              progress_callback=progress)
-# past ~35 s DramaBox chunks the text itself and must size each chunk
-seconds = GEN_DUR or line_seconds(prompt) * DUR_MULT / 0.9
-if GEN_DUR > 0 or seconds < 35:
-    kwargs["gen_duration"] = round(seconds, 1)
-    print(f"[aurea-dbx] slot: {kwargs['gen_duration']}s", flush=True)
+def take(req):
+    text, out = req["text"], req["out"]
+    dur_mult = float(req.get("durationMultiplier", 0.9))
+    gen_dur = float(req.get("genDuration") or 0)
+    prompt, notes = build_dramabox_prompt(req["design"], text)
+    for tag, direction in notes:
+        print(f"[aurea-dbx] tag {tag} -> performed: {direction}", flush=True)
+    print(f"[aurea-dbx] prompt: {prompt}", flush=True)
+    kwargs = dict(voice_ref=req.get("ref"), cfg_scale=float(req.get("cfgScale", 2.5)),
+                  stg_scale=float(req.get("stgScale", 1.5)), duration_multiplier=dur_mult,
+                  seed=int(req.get("seed", 42)), ref_duration=float(req.get("refDuration", 10)),
+                  watermark=bool(req.get("watermark")),
+                  denoise_ref=False,   # RE-USE (mamba-ssm) has no Windows wheel
+                  progress_callback=progress)
+    # past ~35 s DramaBox chunks the text itself and must size each chunk
+    seconds = gen_dur or line_seconds(prompt) * dur_mult / 0.9
+    if gen_dur > 0 or seconds < 35:
+        kwargs["gen_duration"] = round(seconds, 1)
+        print(f"[aurea-dbx] slot: {kwargs['gen_duration']}s", flush=True)
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    server.generate_to_file(prompt=prompt, output=out, **kwargs)
+    wav, rate = torchaudio.load(out)
+    peak = float(wav.abs().max())
+    if peak > 0.89:   # float wavs come back over full scale; -1 dBFS keeps them clean
+        torchaudio.save(out, wav * (0.89 / peak), rate)
+    print(f"[aurea-dbx] take: {text[:60]!r} -> {wav.shape[-1] / rate:.2f}s", flush=True)
 
-os.makedirs(os.path.dirname(OUT_WAV), exist_ok=True)
-server.generate_to_file(prompt=prompt, output=OUT_WAV, **kwargs)
 
-import torchaudio
-wav, rate = torchaudio.load(OUT_WAV)
-peak = float(wav.abs().max())
-if peak > 0.89:   # float wavs come back over full scale; -1 dBFS keeps them clean
-    torchaudio.save(OUT_WAV, wav * (0.89 / peak), rate)
-info = torchaudio.info(OUT_WAV)
-print(f"[aurea-dbx] take: {TEXT[:60]!r} -> {info.num_frames/info.sample_rate:.2f}s", flush=True)
+# Read on the main thread, and only once the model is loaded: a second thread
+# parked in a blocking stdin read hangs "import torch" on Windows. The loop
+# ends, and the process with it, when Aurea closes or dies.
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    req = json.loads(line)
+    try:
+        take(req)
+        emit(ev="done", id=req["id"])
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        emit(ev="error", id=req["id"], message=f"{type(e).__name__}: {e}")
+        if "out of memory" in str(e).lower():
+            os._exit(1)   # a fresh process is the only sure way to get it all back
+    finally:
+        if DEVICE == "cuda":
+            torch.cuda.empty_cache()
 `;
 
 /** Per-character speaker clause, the opening of every prompt. SHORT on purpose:
